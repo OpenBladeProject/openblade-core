@@ -2,6 +2,8 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using OpenBlade.NativeCustody;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -367,6 +369,11 @@ public static partial class BrokerEnrollmentCodec
             throw new InvalidDataException("The installation ID must not be empty.");
         }
 
+        if (enrollment.InstallationId == Guid.Parse(NativeReleaseTrust.Installation))
+        {
+            throw new InvalidDataException("The installation ID belongs to OpenBlade releases, not to a local-development computer.");
+        }
+
         _ = ParseAccountSid(enrollment.EnrolledAccountSid);
         if (!string.Equals(
                 enrollment.DeploymentPolicyId,
@@ -397,9 +404,9 @@ public static partial class BrokerEnrollmentCodec
             throw new InvalidDataException("The development signing public key is invalid.", exception);
         }
 
-        if (signingKey.Length is < 1 or > OpenBlade.Deployment.OpenBladeSignedReleaseVerifier.MaximumSubjectPublicKeyInfoBytes
+        if (signingKey.Length is < 1 or > OpenBladeSignedReleaseVerifier.MaximumSubjectPublicKeyInfoBytes
             || !string.Equals(
-                OpenBlade.Deployment.OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(signingKey),
+                OpenBladeSignedReleaseVerifier.ComputeSigningKeyId(signingKey),
                 enrollment.DevelopmentSigningKeyId,
                 StringComparison.Ordinal))
         {
@@ -419,12 +426,30 @@ public static partial class BrokerEnrollmentCodec
     private static partial Regex LowerSha256Pattern();
 }
 
-public sealed class BrokerEnrollmentStore(BrokerPaths paths)
+public sealed class BrokerEnrollmentStore
 {
+    private readonly BrokerPaths paths;
+    private readonly Action requireReadyForEnrollmentChange;
+
+    public BrokerEnrollmentStore(BrokerPaths paths)
+        : this(paths, OpenBlade.Deployment.WindowsNativeTrustLifecycle.RequireReadyForEnrollmentChange)
+    {
+    }
+
+    // Tests supply the readiness gate: the production gate reads this host's
+    // protected native custody, which an unelevated test cannot open.
+    internal BrokerEnrollmentStore(BrokerPaths paths, Action requireReadyForEnrollmentChange)
+    {
+        this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
+        this.requireReadyForEnrollmentChange = requireReadyForEnrollmentChange
+            ?? throw new ArgumentNullException(nameof(requireReadyForEnrollmentChange));
+    }
+
     public async Task CreateOnceAsync(
         BrokerEnrollment enrollment,
         CancellationToken cancellationToken = default)
     {
+        requireReadyForEnrollmentChange();
         byte[] bytes = BrokerEnrollmentCodec.SerializeCanonical(enrollment);
         paths.EnsureDirectory(paths.RootDirectory);
         await using FileStream stream = new(

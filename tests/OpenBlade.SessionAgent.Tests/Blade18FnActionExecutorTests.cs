@@ -4,7 +4,7 @@ using OpenBlade.Session;
 
 namespace OpenBlade.SessionAgent.Tests;
 
-public sealed class Blade18FnActionExecutorTests
+public sealed partial class Blade18FnActionExecutorTests
 {
     [Fact]
     public async Task PerformanceShortcutRejectsDuplicateExecutionRoute()

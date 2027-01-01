@@ -44,6 +44,72 @@ one Session Agent at normal integrity. Only an exact broker-attested rollback
 may restore the prior process shape; a rejected, failed, mismatched, or
 indeterminate deployment does not relaunch a potentially partial installation.
 
+## Native installations
+
+A native package adds a Service and a Session Agent that run from their own
+protected folder instead of `%ProgramFiles%\OpenBlade`. The broker finds that
+folder with the Tray's reader (see
+[the Tray and the installed Session Agent](windows-native-package-epochs.md#the-tray-and-the-installed-session-agent)).
+No request, manifest or argument can name it.
+
+The Service is healthy when Windows runs the Service of the selected native
+installation, with the same service type, start type, account and quoted path
+rules as a managed one, and every native file matches its package record. The
+broker reads the service and the selection again before it answers. It reports an
+indeterminate result for any other path, a changed file, an unfinished switch, or
+a service or selection that changed during the check. While a native installation
+is selected, the managed Service path is not healthy either.
+
+The payload check still covers the managed files. For a selected native
+installation it also covers the package record and every native file, and both
+parts must come from one build. Without one, the check and its recorded hash are
+the same as before.
+
+A finished native install that the broker could not prove in time is recorded as
+indeterminate, and later requests answer `unresolved-deployment`. At its next
+start the broker clears it only when all of these hold:
+
+- the installer had finished successfully;
+- the exact target build is installed now, selected, and its Service is healthy;
+- the deployment has no report yet, or its report is indeterminate and says that the
+  Service was not healthy.
+
+The report stays unchanged, and the journal records `startup-target-reconciled`.
+An indeterminate report that says the Service was healthy still blocks, as it does
+for a managed install. The broker writes one when, for example, it could not read
+the installed files or remove its staging folder.
+
+CPU voltage validation needs the managed Service. It does not accept a native
+installation.
+
+These checks run in the enrolled broker, so they apply only after the next
+attended provisioning. A broker enrolled before them accepts only the managed
+path: it leaves every native install unresolved. Provision before the first native
+package, because `upgrade-cpu-voltage` refuses while a deployment is unresolved.
+
+## Relaunch after an install
+
+After success the client starts only the Tray, and the Tray starts the Session
+Agent of the active backend. The client makes the same selection with the Tray's
+own code (see
+[the Tray and the installed Session Agent](windows-native-package-epochs.md#the-tray-and-the-installed-session-agent)),
+before it stops anything and again after the install. It expects the Agent
+beside the Tray, or the selected native installation's Agent, and reports
+`session-agent-selection-unavailable` when the selection cannot be verified.
+The exact family must hold for one second within 20 seconds of the Tray's
+survival check.
+
+A rollback that found a Tray starts only the Tray. One that found a Session
+Agent without a Tray starts the Agent beside the Tray itself. If a native
+installation is selected then, the client starts nothing and reports
+`session-agent-restore-unsupported`.
+
+The client that runs is the enrolled copy. A change to it applies after the next
+attended provisioning. A client enrolled before the Tray-only relaunch starts
+the Agent beside the Tray and then the Tray, and cannot see a native Agent: with
+a native installation selected it can leave both Agents running and still report
+success. Re-provision before the first native package.
+
 The process inventory distinguishes the primary Session Agent from its SnapTap
 and THX helpers. Helpers must belong to a verified parent chain in the same
 user session. Unknown roles, orphaned helpers, or duplicate primary agents block
@@ -147,8 +213,8 @@ release-excluding OpenBlade publish, stages exactly
 `OpenBlade-Local-Dev-Deployment.sig`, and `OpenBlade-Setup.exe`, then invokes
 the immutable normal-integrity client. The client demand-starts only the fixed
 broker service, verifies its SCM and named-pipe identity, waits for the atomic
-terminal result, launches the target Session Agent and Tray only after exact
-success, and restores the prior process shape only after exact rollback. Before
+terminal result, launches the target Tray only after exact success, and
+restores the prior process shape only after exact rollback. Before
 the request, that same normal-session client verifies the
 fixed installed paths and process identities, opens both required shutdown
 events before signaling either, and waits boundedly for an empty exact process

@@ -17,7 +17,9 @@ internal sealed class Worker(
     ServiceSessionPowerTransitionCoordinator powerTransitions,
     IServiceClientContextResolver clientContextResolver,
     ILogger<Worker> logger,
-    ServiceStartupTiming startupTiming) : BackgroundService
+    ServiceStartupTiming startupTiming,
+    ServiceMailboxHandoff? mailboxHandoff = null,
+    IVerifiedBladeDeviceProvider? deviceProvider = null) : BackgroundService
 {
     private const int MaximumPipeClients = NamedPipeControlServer.MaximumServerInstances;
     private static readonly TimeSpan ShutdownCleanupTimeout = TimeSpan.FromSeconds(5);
@@ -37,10 +39,22 @@ internal sealed class Worker(
                 RunBackgroundAsync,
                 token,
                 startupTiming),
-            (intentionalStop, token) => PrepareForShutdownAsync(
-                startupCoordinator.RuntimeInitialized,
-                intentionalStop,
-                token),
+            async (intentionalStop, token) =>
+            {
+                try
+                {
+                    await PrepareForShutdownAsync(startupCoordinator.RuntimeInitialized, intentionalStop, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    // Producers have drained and guarded cleanup has run. Stored or
+                    // uncertain settings are independent of transport quiescence.
+                    if (mailboxHandoff is not null && deviceProvider is not null)
+                    {
+                        await mailboxHandoff.CompleteAsync(deviceProvider, runtime, intentionalStop, token).ConfigureAwait(false);
+                    }
+                }
+            },
             stoppingToken,
             exception =>
             {
@@ -127,7 +141,6 @@ internal sealed class Worker(
         {
             StartupTiming = startupTiming,
         };
-        var listenerErrors = new PipeListenerErrorReporter(logger, TimeProvider.System);
         List<Func<CancellationToken, Task>> operations =
         [
             token => new ServiceLifecycleRefreshLoop(
@@ -143,12 +156,19 @@ internal sealed class Worker(
             runtime.RunThermalConvergenceAsync,
             token => new ServiceCoolingPadLoop(runtime, logger).RunAsync(token),
             token => new ServiceFanCurveLoop(runtime, logger).RunAsync(token),
-            .. Enumerable.Range(0, MaximumPipeClients)
-                .Select(_ => new Func<CancellationToken, Task>(
-                    token => RunPipeListenerAsync(
-                        server.ServeOnceAsync, logger, listenerErrors, token, Task.Delay))),
+            .. PipeListeners(server, logger),
         ];
         await ServiceBackgroundTaskGroup.RunAsync(operations, stoppingToken);
+    }
+
+    // Every listener of the control pipe, for the task group that runs them.
+    internal static IEnumerable<Func<CancellationToken, Task>> PipeListeners(NamedPipeControlServer server, ILogger logger)
+    {
+        var listenerErrors = new PipeListenerErrorReporter(logger, TimeProvider.System);
+        return Enumerable.Range(0, MaximumPipeClients)
+            .Select(_ => new Func<CancellationToken, Task>(
+                token => RunPipeListenerAsync(
+                    server.ServeOnceAsync, logger, listenerErrors, token, Task.Delay)));
     }
 
     private async Task PrepareForShutdownAsync(

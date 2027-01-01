@@ -298,6 +298,32 @@ public sealed class InstalledProcessInventoryTests
         }
     }
 
+    [Fact]
+    public void SelectedNativeAgent_CountsAsTheSessionAgentOnlyWhenSelected()
+    {
+        const string native = @"C:\ProgramData\OpenBlade.NativeEpochs\epoch\app\OpenBlade.SessionAgent.exe";
+        InstalledPayloadPaths selected = Paths with { NativeSessionAgentExecutable = native };
+        InstalledProcessObservation agent = Agent(10) with { ExecutablePath = native, Arguments = [native] };
+        InstalledProcessObservation helper = Agent(11, "--snap-tap-input", "10") with
+        {
+            ParentProcessId = 10,
+            ExecutablePath = native,
+            Arguments = [native, "--snap-tap-input", "10"],
+        };
+        InstalledProcessInventory Selected(params InstalledProcessObservation[] processes) =>
+            InstalledProcessFamilyPolicy.Evaluate(selected, 1, Owner, new(true, processes));
+
+        InstalledProcessInventory running = Selected(agent, helper, Tray());
+        Assert.True(running.HasExactFinalState);
+        Assert.Equal(native, running.SessionAgentExecutable);
+        Assert.Equal(Paths.SessionAgentExecutable, Selected(Agent(10), Tray()).SessionAgentExecutable);
+        // Both backends' Agents at once, and a helper of the other backend's image.
+        Assert.False(Selected(agent, Agent(12), Tray()).IsUnambiguous);
+        Assert.False(Selected(Agent(10), helper, Tray()).IsUnambiguous);
+        // Without the selection the image is not an installed Agent.
+        Assert.Equal(0, Evaluate([agent, Tray()]).SessionAgentCount);
+    }
+
     private static InstalledProcessInventory Evaluate(IReadOnlyList<InstalledProcessObservation> processes, bool complete = true) =>
         InstalledProcessFamilyPolicy.Evaluate(Paths, 1, Owner, new(complete, processes));
 

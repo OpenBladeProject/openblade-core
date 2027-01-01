@@ -122,7 +122,21 @@ function Get-OpenBladeCiProjectCatalog {
     $trayTestsKey = 'tests/openblade.tray.tests/openblade.tray.tests.csproj'
     if ($nodes.ContainsKey($trayTestsKey)) {
         $nodes[$trayTestsKey].References += 'src/OpenBlade.Tray/OpenBlade.Tray.csproj'
+        # Tray.Tests references the Service project only for the gated Rust
+        # protected-runtime parity test, which consumes the stable
+        # BatteryConfigurationStore format. Following that edge would make
+        # every Service change select Tray.Tests, which always builds the WinUI
+        # Tray, so it does not propagate Service changes.
+        $nodes[$trayTestsKey].References = @($nodes[$trayTestsKey].References |
+            Where-Object { $_ -ne 'src/OpenBlade.Service/OpenBlade.Service.csproj' })
     }
+
+    # The scratch candidate receiver compiles only in the fixed fixture
+    # configuration that build/Build-ScratchNativeReceiver.ps1 publishes for
+    # Setup.Tests; its broker types exist only under those properties. It is
+    # not a standalone build target, and OpenBlade.slnx omits it, so changes
+    # to it stay unowned and fail closed to full validation.
+    [void]$nodes.Remove('tests/openblade.candidatereceipt.scratch/openblade.candidatereceipt.scratch.csproj')
 
     return $nodes
 }
@@ -311,7 +325,7 @@ function Get-OpenBladeCiPlan {
                 $recognizedNonDocumentation = $true
                 $reasons.Add("$path selects its own build-contract suite.")
             }
-            else {
+            elseif ($null -eq $projectOwner) {
                 return New-OpenBladeCiFullPlan -ChangedPath $normalizedPaths -Reason "Unknown build-contract input changed: $path"
             }
         }

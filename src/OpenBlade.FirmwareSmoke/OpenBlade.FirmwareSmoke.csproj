@@ -7,7 +7,11 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" />
+    <!-- The Tray's own read of the service command, for the installed native selection. -->
+    <Compile Include="..\OpenBlade.Tray\ActiveSessionAgent.cs" Link="Shared\ActiveSessionAgent.cs" />
+    <Compile Include="..\OpenBlade.Tray\WindowsRegistryReader.cs" Link="Shared\WindowsRegistryReader.cs" />
     <ProjectReference Include="..\OpenBlade.Contracts\OpenBlade.Contracts.csproj" />
+    <ProjectReference Include="..\OpenBlade.NativeCustody\OpenBlade.NativeCustody.csproj" />
     <ProjectReference Include="..\OpenBlade.Protocol\OpenBlade.Protocol.csproj" />
     <ProjectReference Include="..\OpenBlade.Tray.Core\OpenBlade.Tray.Core.csproj" />
   </ItemGroup>

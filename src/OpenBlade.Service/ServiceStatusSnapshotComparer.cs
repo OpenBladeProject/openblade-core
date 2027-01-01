@@ -35,6 +35,7 @@ internal static class ServiceStatusSnapshotComparer
             right.ThermalConvergence)
         && left.Message == right.Message
         && left.ObservationReason == right.ObservationReason
+        && left.ControlsOffReason == right.ControlsOffReason
         && left.PadlessHyperBoostEligibility == right.PadlessHyperBoostEligibility
         && CapabilitiesEqual(left.Capabilities, right.Capabilities)
         && left.ConfirmedState == right.ConfirmedState

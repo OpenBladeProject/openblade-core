@@ -1,0 +1,20 @@
+{
+"comment":"Recorded by SessionAgentLeaseNativeVectorTests; regenerate with OPENBLADE_REGENERATE_NATIVE_SESSION_LEASE_VECTORS set to this directory. A sign-in row holds the pipe names SessionAgentPipeEndpoint and SessionBatteryPipeEndpoint derive for a user SID and session. An image row holds the shutdown event name SessionAgentShutdownEndpoint derives for an executable path.",
+"signIns":[
+{"sid":"S-1-5-21-1004336348-1177238915-682003330-1001","session":1,"display":"OpenBlade.Session.Display.v1.E44139DDBB565818C7951B5255DF761C","gpu":"OpenBlade.Session.Gpu.v2.E44139DDBB565818C7951B5255DF761C","audio":"OpenBlade.Session.Audio.v2.E44139DDBB565818C7951B5255DF761C","battery":"OpenBlade.Session.Display.v1.E44139DDBB565818C7951B5255DF761C.Battery.v1"},
+{"sid":"S-1-5-21-1004336348-1177238915-682003330-1001","session":2,"display":"OpenBlade.Session.Display.v1.33E1B48652FCABF15139517DEE8D5B9D","gpu":"OpenBlade.Session.Gpu.v2.33E1B48652FCABF15139517DEE8D5B9D","audio":"OpenBlade.Session.Audio.v2.33E1B48652FCABF15139517DEE8D5B9D","battery":"OpenBlade.Session.Display.v1.33E1B48652FCABF15139517DEE8D5B9D.Battery.v1"},
+{"sid":"S-1-5-21-1004336348-1177238915-682003330-1002","session":1,"display":"OpenBlade.Session.Display.v1.24E46DC056754143AC89E5DF77002540","gpu":"OpenBlade.Session.Gpu.v2.24E46DC056754143AC89E5DF77002540","audio":"OpenBlade.Session.Audio.v2.24E46DC056754143AC89E5DF77002540","battery":"OpenBlade.Session.Display.v1.24E46DC056754143AC89E5DF77002540.Battery.v1"},
+{"sid":"S-1-5-21-0-0-0-500","session":0,"display":"OpenBlade.Session.Display.v1.64A958F2D32E9B3FDF2A073AFE8915CF","gpu":"OpenBlade.Session.Gpu.v2.64A958F2D32E9B3FDF2A073AFE8915CF","audio":"OpenBlade.Session.Audio.v2.64A958F2D32E9B3FDF2A073AFE8915CF","battery":"OpenBlade.Session.Display.v1.64A958F2D32E9B3FDF2A073AFE8915CF.Battery.v1"},
+{"sid":"S-1-12-1-1234567890-1234567890-1234567890-1234567890","session":2147483647,"display":"OpenBlade.Session.Display.v1.402FBEC20D8A583B58060D0FC965438E","gpu":"OpenBlade.Session.Gpu.v2.402FBEC20D8A583B58060D0FC965438E","audio":"OpenBlade.Session.Audio.v2.402FBEC20D8A583B58060D0FC965438E","battery":"OpenBlade.Session.Display.v1.402FBEC20D8A583B58060D0FC965438E.Battery.v1"}
+],
+"images":[
+{"path":"C:\\Program Files\\OpenBlade\\OpenBlade.SessionAgent.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.D01FE78AA04B1BD0DA1069284BD6303D"},
+{"path":"c:\\program files\\openblade\\openblade.sessionagent.EXE","stop":"Local\\OpenBlade.SessionAgent.Shutdown.D01FE78AA04B1BD0DA1069284BD6303D"},
+{"path":"C:\\ProgramData\\OpenBlade.NativeEpochs\\00000001\\app\\OpenBlade.SessionAgent.Native.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.5C09D84FEBFD7716F76F94756A3C0ED3"},
+{"path":"D:\\Größe\\ÿ é ж\\Agent.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.E84F3913AC4CFEA663179297CF94DBBD"},
+{"path":"D:\\ŉ ﬁ ΐ\\Agent.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.DC6011091BDE16CACB41429AB069EB2E"},
+{"path":"D:\\ı İ ſ K ǅ ǆ\\Agent.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.857E574FB3AE4A53C90EB16C6494D79D"},
+{"path":"D:\\\uD801\uDC28\\Agent.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.C709946DF7EDAB634FEE3E613CA4870A"},
+{"path":"D:\\ᾀᾁᾂᾃᾄᾅᾆᾇᾐᾑᾒᾓᾔᾕᾖᾗᾠᾡᾢᾣᾤᾥᾦᾧᾳῃῳ ᾈᾼ\\Agent.exe","stop":"Local\\OpenBlade.SessionAgent.Shutdown.6807EFBED760A4BD2DA14FF28E28A18D"}
+]
+}

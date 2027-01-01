@@ -40,4 +40,46 @@
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>OpenBlade 需要 64 位 .NET 10 桌面运行时（{0} 或更新的 10.0 补丁版本）。请安装或修复 .NET 10 桌面运行时，然后重试。</value>
   </data>
+  <data name="HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again. If Retry saved setting doesn't work, restart the computer, turn HyperBoost off, and try again." xml:space="preserve">
+    <value>HyperBoost 有一项保存的设置尚未恢复。请连接电源适配器，打开 OpenBlade，选择“重试保存的设置”，然后重新运行此安装程序。如果无法使用“重试保存的设置”，请重启电脑，关闭 HyperBoost，然后重试。</value>
+  </data>
+  <data name="OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again." xml:space="preserve">
+    <value>OpenBlade 无法确认 HyperBoost 已关闭。请关闭 Razer Synapse 及其他风扇或性能控制软件，在 OpenBlade 中关闭 HyperBoost，然后重新运行此安装程序。如果无法关闭 HyperBoost，请重启电脑后重试。</value>
+  </data>
+  <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
+    <value>OpenBlade 尚未确认之前的某项笔记本控制更改。请打开 OpenBlade，等到控制功能可用后，再重新运行此安装程序。</value>
+  </data>
+  <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
+    <value>OpenBlade 尚未迁移早期版本的设置。请登录安装 OpenBlade 时使用的帐户，启动一次 OpenBlade，然后重新运行此安装程序。</value>
+  </data>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade 无法读取其保存的数据（{0}）。请重新运行此安装程序。如果问题再次出现，请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>OpenBlade 无法打开其数据文件夹（{0}）。请重新运行此安装程序。如果问题再次出现，请打开 OpenBlade，在“关于”中选择“导出诊断信息”，然后选择“报告问题”并附加该文件。</value>
+  </data>
+  <data name="{0} Nothing was changed." xml:space="preserve">
+    <value>{0}未进行任何更改。</value>
+  </data>
+  <data name="OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>OpenBlade 无法控制这台笔记本，因为无法确认另一个 OpenBlade 版本在这台电脑上留下的记录。请安装最新版本的 OpenBlade。如果这已经是最新版本，请在 GitHub 上报告问题并附上安装日志。</value>
+  </data>
+  <data name="OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>OpenBlade 无法控制这台笔记本，因为它无法检查自己在这台电脑上的记录。请重新启动电脑，然后重新运行此安装程序。如果问题再次出现，请在 GitHub 上报告问题并附上安装日志。</value>
+  </data>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
+    <value>安装程序无法检查另一个 OpenBlade 版本的记录，因为有程序正在使用这些记录。未进行任何更改。请重新运行此安装程序。如果问题再次出现，请重启电脑后重试。</value>
+  </data>
+  <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
+    <value>此安装程序中的 OpenBlade 版本无法在这台电脑上启动，因为某个较新的版本未完全卸载。未进行任何更改。请重新运行该较新版本的安装程序。</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>此版本的 OpenBlade 无法在这台电脑上启动，因为它无法读取另一个版本留下的记录。未进行任何更改。请安装最新版本的 OpenBlade。如果这已经是最新版本，请在 GitHub 上报告问题并附上安装日志。</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>此版本的 OpenBlade 无法在这台电脑上启动，因为它无法读取另一个版本留下的记录。未进行任何更改。请安装最新版本的 OpenBlade。如果这已经是最新版本，请在 GitHub 上报告问题。</value>
+  </data>
+  <data name="Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again." xml:space="preserve">
+    <value>已删除的文件夹 {0} 仍被另一个程序打开。已安装的版本未更改。请重启电脑，然后重新运行安装程序。</value>
+  </data>
 </root>

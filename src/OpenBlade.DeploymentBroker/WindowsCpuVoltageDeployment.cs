@@ -1,5 +1,6 @@
 using System.Text.Json;
 using OpenBlade.Deployment;
+using OpenBlade.NativePackages;
 
 namespace OpenBlade.DeploymentBroker;
 

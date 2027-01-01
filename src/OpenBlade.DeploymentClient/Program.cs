@@ -26,7 +26,8 @@ DeploymentClientCoordinator coordinator = new(
     new WindowsDeploymentProcessLauncher(),
     new CryptographicRequestIdSource(),
     Console.Error.WriteLine,
-    cpuVoltageHost: new WindowsCpuVoltageHostStatusVerifier(Console.Out.WriteLine));
+    cpuVoltageHost: new WindowsCpuVoltageHostStatusVerifier(Console.Out.WriteLine),
+    selectedAgent: new WindowsSelectedSessionAgentSource());
 return (cpuVoltage
     ? await coordinator.ApplyCpuVoltageInboxAsync(CancellationToken.None)
     : await coordinator.ApplyFixedInboxAsync(CancellationToken.None)) ? 0 : 1;

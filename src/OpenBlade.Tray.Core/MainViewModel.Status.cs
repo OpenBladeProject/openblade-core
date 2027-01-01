@@ -12,6 +12,7 @@ public sealed partial class MainViewModel
         && left.ControlAccess == right.ControlAccess
         && left.ObservationReason == right.ObservationReason
         && left.WritesBlocked == right.WritesBlocked
+        && left.ControlsOffReason == right.ControlsOffReason
         && left.HyperBoostRestorePending == right.HyperBoostRestorePending
         && CpuTuningEqual(left.CpuTuning, right.CpuTuning)
         && CoolingPadEqual(left.CoolingPad, right.CoolingPad)

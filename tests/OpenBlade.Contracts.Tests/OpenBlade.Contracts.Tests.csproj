@@ -19,6 +19,12 @@
   <ItemGroup>
     <Compile Include="..\OpenBlade.Testing\PublicApiSurface.cs" Link="PublicApiSurface.cs" />
     <None Include="PublicApiBaseline.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="WindowsReplay\v1\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\fixtures\service-object-frames.json" Link="service-object-frames.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\fixtures\get-status-v95.frames" Link="get-status-v95.frames" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\fixtures\observe-state-v95.frames" Link="observe-state-v95.frames" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\fixtures\subscribe-status-v95.frames" Link="subscribe-status-v95.frames" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\fixtures\fan-stop-mode-frames.json" Link="fan-stop-mode-frames.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

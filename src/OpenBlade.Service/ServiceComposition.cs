@@ -7,6 +7,52 @@ namespace OpenBlade.Service;
 
 internal static class ServiceComposition
 {
+    // Everything the Service consists of. Nothing here is constructed until the
+    // host starts, and a test starts exactly these registrations.
+    internal static IServiceCollection AddOpenBladeService(this IServiceCollection services, ServiceStartupTiming startupTiming)
+    {
+        string machineDataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "OpenBlade");
+        services.AddSingleton(provider => new BatteryConfigurationStore(
+            Path.Combine(machineDataDirectory, "profiles.json"),
+            Path.Combine(machineDataDirectory, "battery-preferences.json"),
+            Path.Combine(machineDataDirectory, "battery-configuration.commit.json"),
+            provider.GetRequiredService<ProfileSetValidator>()));
+        services.AddSingleton(new PersistentOverrideStore(
+            Path.Combine(machineDataDirectory, "manual-overrides.json")));
+        services.AddSingleton(new ServiceRunMarkerStore(
+            Path.Combine(machineDataDirectory, "service-running.json")));
+        services.AddSingleton<IUserConfigurationRepository>(provider =>
+            new UserConfigurationRepository(
+                machineDataDirectory,
+                provider.GetRequiredService<ProfileSetValidator>()));
+        services.AddSingleton<MachineProfileBootstrapper>();
+        services.AddSingleton<IRunningProcessSource, RunningProcessSource>();
+        services.AddSingleton<IWindowsServiceSource, WindowsServiceSource>();
+        services.AddSingleton<IControllerPresenceMonitor, WindowsControllerPresenceMonitor>();
+        services.AddSingleton<IHardwareAccessGuard>(provider =>
+            new WindowsHardwareAccessGuard(
+                provider.GetRequiredService<IControllerPresenceMonitor>()));
+        services.AddWindowsPowerState();
+        services.AddMultiUserSessionSupport();
+        services.AddVerifiedBladeDeviceProvider();
+        services.AddDiagnostics();
+        services.AddSingleton<IStatusSubscriptionHub>(
+            _ => new StatusSubscriptionHub(TimeProvider.System));
+        services.AddSingleton<LowPowerGate>();
+        services.AddSingleton<IServiceLifecycleEventSource, WindowsServiceLifecycleEventSource>();
+        services.AddSingleton<IDisplayBrightnessHidController, DisplayBrightnessHidController>();
+        services.AddServiceControlRuntime(machineDataDirectory);
+        services.AddSingleton<IServiceShutdownSignal, HostServiceShutdownSignal>();
+        services.AddSingleton<ControlRequestHandler>();
+        services.AddSingleton(startupTiming);
+        // Registered first: the host constructs it before Worker and so before the production factories.
+        services.AddHostedService<ServiceMailboxCustodyStartup>();
+        services.AddHostedService<Worker>();
+        return services;
+    }
+
     internal static IServiceCollection AddServiceControlRuntime(
         this IServiceCollection services,
         string machineDataDirectory)
@@ -42,8 +88,16 @@ internal static class ServiceComposition
             readRecoveryBoot: new WindowsCpuBootSequenceReader().Read,
             recoveryWorkerIdle: () => CpuNativeWorkerCoordinator.ForSession(WindowsRz090528CpuQueryAdapter.GetInstalledNativeSession()).Status
                 is { WorkerOutstanding: false, Invalid: false }));
+        // Its own registration, so composition tests resolve the production store
+        // without constructing the runtime and its hardware backends. The store
+        // reads the handoff binding lazily, never at construction.
+        services.AddSingleton(CreateNativeHandbackStore);
         services.AddSingleton<IServiceControlRuntime>(provider =>
         {
+            // The runtime requires this registered store. Requesting it first lets
+            // a composition test observe that request and stop before the rest
+            // of this factory runs.
+            NativeHandbackStore nativeHandbackStore = provider.GetRequiredService<NativeHandbackStore>();
             ServiceControlRuntime? runtime = null;
             var guardian = new GuardianFanStopBackend(new WindowsFanStopGuardianClient(
                 machineDataDirectory, token => runtime!.ReadFanStopServiceAdmissionAsync(token),
@@ -71,12 +125,19 @@ internal static class ServiceComposition
                 fanStopBackend: guardian,
                 cpuTuningController: provider.GetRequiredService<CpuTuningController>(),
                 coolingPadDeviceProvider: new WindowsCoolingPadDeviceProvider(),
-                coolingPadStateDirectory: Path.Combine(machineDataDirectory, "cooling-pad"));
+                coolingPadStateDirectory: Path.Combine(machineDataDirectory, "cooling-pad"),
+                setAsideReleasePath: Path.Combine(machineDataDirectory, SetAsideHold.FileName),
+                nativeHandbackStore: nativeHandbackStore);
             return runtime;
         });
         services.AddSingleton<ServiceSessionPowerTransitionCoordinator>();
         return services;
     }
+
+    // The store reads this start's native custody binding through the same
+    // handoff that owns startup admission.
+    internal static NativeHandbackStore CreateNativeHandbackStore(IServiceProvider provider) =>
+        new(() => provider.GetRequiredService<ServiceMailboxHandoff>().NativeHandbacks);
 
     internal static IServiceCollection AddDiagnostics(this IServiceCollection services)
     {
@@ -116,23 +177,29 @@ internal static class ServiceComposition
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.AddSingleton<ServiceMailboxHandoff>();
         services.AddSingleton<FirmwareCompatibilityPolicy>();
         services.AddSingleton<IProductionBatteryPortFactory>(provider =>
             ExperimentalBladeFactory.CreateForCurrentHost(
-                () => provider.GetRequiredService<IPowerStateProvider>().CapturePowerSource()) ?? CreateProductionBatteryFactory(
+                () => provider.GetRequiredService<IPowerStateProvider>().CapturePowerSource(),
+                provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime) ?? CreateProductionBatteryFactory(
                 PadlessHyperBoostLifecycleValidationBuildIdentity.ReadCurrent().Enabled,
                 () => BatteryValidationFactory.CreateWindowsProductionBatteryForPadlessHyperBoostLifecycleValidation(
-                    () => provider.GetRequiredService<IPowerStateProvider>().CapturePowerSource()),
+                    () => provider.GetRequiredService<IPowerStateProvider>().CapturePowerSource(),
+                    provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime),
                 () => BatteryValidationFactory.CreateWindowsProductionBatteryForService(
                     provider.GetRequiredService<FirmwareCompatibilityPolicy>(),
-                    () => provider.GetRequiredService<IPowerStateProvider>().CapturePowerSource()),
+                    () => provider.GetRequiredService<IPowerStateProvider>().CapturePowerSource(),
+                    provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime),
                 () => ProductionBatteryFactory.CreateWindowsReadOnly(
-                    provider.GetRequiredService<FirmwareCompatibilityPolicy>())));
+                    provider.GetRequiredService<FirmwareCompatibilityPolicy>(),
+                    provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime)));
         services.AddSingleton<IProductionLightingPortFactory>(provider =>
             provider.GetRequiredService<IProductionBatteryPortFactory>() is ExperimentalBladeFactory experimental
                 ? experimental.CreateLightingFactory()
                 : CreateProductionLightingFactory(
-                    provider.GetRequiredService<FirmwareCompatibilityPolicy>()));
+                    provider.GetRequiredService<FirmwareCompatibilityPolicy>(),
+                    provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime));
         services.AddSingleton(provider =>
             CreateProfileSetValidator(
                 provider.GetRequiredService<IProductionBatteryPortFactory>(),
@@ -141,7 +208,8 @@ internal static class ServiceComposition
             provider.GetRequiredService<IProductionBatteryPortFactory>() is ExperimentalBladeFactory
                 ? UnavailableExperimentalFanRpmFactory.Instance
                 : BatteryValidationFactory.CreateWindowsFanRpmForService(
-                    provider.GetRequiredService<FirmwareCompatibilityPolicy>()));
+                    provider.GetRequiredService<FirmwareCompatibilityPolicy>(),
+                    provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime));
         services.AddSingleton<IGpuClockOffsetController>(_ =>
             new NvidiaGpuClockOffsetController(NvidiaNvmlClockOffsetApi.Instance));
         services.AddSingleton<IVerifiedBladeDeviceProvider>(provider =>
@@ -153,7 +221,8 @@ internal static class ServiceComposition
             return new WindowsVerifiedBladeDeviceProvider(
                 batteryFactory is ExperimentalBladeFactory experimental
                     ? experimental.Probe
-                    : () => BatteryValidationFactory.ProbeWindowsForService(compatibilityPolicy),
+                    : () => BatteryValidationFactory.ProbeWindowsForService(compatibilityPolicy,
+                        provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime),
                 batteryFactory,
                 provider.GetRequiredService<IFanRpmQueryRunFactory>(),
                 provider.GetRequiredService<IProductionLightingPortFactory>(),
@@ -161,7 +230,8 @@ internal static class ServiceComposition
                 provider.GetService<ILogger<WindowsVerifiedBladeDeviceProvider>>(),
                 compatibilityPolicy: compatibilityPolicy,
                 gpuActivitySource: new WindowsGpuActivitySource(),
-                lowPowerGate: provider.GetRequiredService<LowPowerGate>());
+                lowPowerGate: provider.GetRequiredService<LowPowerGate>(),
+                mailboxLifetime: provider.GetRequiredService<ServiceMailboxHandoff>().Lifetime);
         });
         return services;
     }
@@ -236,14 +306,14 @@ internal static class ServiceComposition
             ProductionLightingFactory.CreateWindowsReadOnly);
 
     internal static IProductionLightingPortFactory CreateProductionLightingFactory(
-        FirmwareCompatibilityPolicy compatibilityPolicy)
+        FirmwareCompatibilityPolicy compatibilityPolicy, MailboxLifetime? lifetime = null)
     {
         ArgumentNullException.ThrowIfNull(compatibilityPolicy);
         return CreateProductionLightingFactory(
             () => BatteryValidationFactory.CreateWindowsProductionLightingForService(
-                compatibilityPolicy),
+                compatibilityPolicy, lifetime),
             () => ProductionLightingFactory.CreateWindowsReadOnly(
-                compatibilityPolicy));
+                compatibilityPolicy, lifetime));
     }
 
     internal static IProductionLightingPortFactory CreateProductionLightingFactory(

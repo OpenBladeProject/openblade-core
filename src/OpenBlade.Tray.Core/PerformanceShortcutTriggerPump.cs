@@ -20,6 +20,7 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
     private readonly Func<PerformanceShortcutIntent, CancellationToken, Task> sendAsync;
     private readonly Action<Exception>? errorHandler;
     private readonly TimeSpan quietPeriod;
+    private readonly TimeProvider timeProvider;
     private readonly SemaphoreSlim signal = new(0);
     private readonly CancellationTokenSource lifetime = new();
     private readonly object sync = new();
@@ -28,11 +29,13 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
     private long pendingRevision;
     private bool accepting = true;
     private int disposed;
+    private volatile Task? awaiting;
 
     public PerformanceShortcutTriggerPump(
         Func<PerformanceShortcutIntent, CancellationToken, Task> sendAsync,
         TimeSpan? quietPeriod = null,
-        Action<Exception>? errorHandler = null)
+        Action<Exception>? errorHandler = null,
+        TimeProvider? timeProvider = null)
     {
         this.sendAsync = sendAsync ?? throw new ArgumentNullException(nameof(sendAsync));
         this.quietPeriod = quietPeriod ?? DefaultQuietPeriod;
@@ -42,8 +45,15 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
         }
 
         this.errorHandler = errorHandler;
+        this.timeProvider = timeProvider ?? TimeProvider.System;
         worker = RunAsync(lifetime.Token);
     }
+
+    /// <summary>
+    /// Test seam: the task the worker is currently blocked on, or the one it
+    /// last finished waiting for. A completed task means the worker is runnable.
+    /// </summary>
+    internal Task? AwaitedTask => awaiting;
 
     public bool TryEnqueue(PerformanceShortcutIntent intent)
     {
@@ -129,7 +139,7 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
     {
         while (true)
         {
-            await signal.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await Track(signal.WaitAsync(cancellationToken)).ConfigureAwait(false);
             PerformanceShortcutIntent? intent = await TakeAfterQuietPeriodAsync(
                 cancellationToken).ConfigureAwait(false);
             if (intent is null)
@@ -139,7 +149,7 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
 
             try
             {
-                await sendAsync(intent, cancellationToken).ConfigureAwait(false);
+                await Track(sendAsync(intent, cancellationToken)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -168,7 +178,8 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
                 observedRevision = pendingRevision;
             }
 
-            await Task.Delay(quietPeriod, cancellationToken).ConfigureAwait(false);
+            await Track(Task.Delay(quietPeriod, timeProvider, cancellationToken))
+                .ConfigureAwait(false);
 
             lock (sync)
             {
@@ -186,6 +197,12 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
                 return intent;
             }
         }
+    }
+
+    private Task Track(Task wait)
+    {
+        awaiting = wait;
+        return wait;
     }
 
     private void ReportFailure(Exception exception)

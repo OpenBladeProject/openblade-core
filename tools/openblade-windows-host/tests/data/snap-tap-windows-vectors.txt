@@ -1,0 +1,1703 @@
+# Recorded by SnapTapWindowsNativeVectorTests; regenerate with OPENBLADE_REGENERATE_NATIVE_SNAP_TAP_WINDOWS_VECTORS set to this directory.
+# cadence|SPI_GETKEYBOARDSPEED|InputLoop repeat interval ticks
+cadence|0|4000000
+cadence|1|2952380
+cadence|2|2339622
+cadence|3|1937500
+cadence|4|1653333
+cadence|5|1441860
+cadence|6|1278350
+cadence|7|1148148
+cadence|8|1042016
+cadence|9|953846
+cadence|10|879432
+cadence|11|815789
+cadence|12|760736
+cadence|13|712643
+cadence|14|670270
+cadence|15|632653
+cadence|16|599033
+cadence|17|568807
+cadence|18|541484
+cadence|19|516666
+cadence|20|494023
+cadence|21|473282
+cadence|22|454212
+cadence|23|436619
+cadence|24|420338
+cadence|25|405228
+cadence|26|391167
+cadence|27|378048
+cadence|28|365781
+cadence|29|354285
+cadence|30|343490
+cadence|31|333333
+# release|mapped A,D virtual keys (hex)|key states (hex vk; d down, t toggled)|AreReleased|AllReleased
+release|41,44|-|1|1
+release|41,44|41d|0|0
+release|41,44|44d|0|0
+release|41,44|41t,44t|1|1
+release|41,44|10d|1|0
+release|41,44|1d|1|0
+release|41,44|ffd|1|0
+release|51,44|41d|1|0
+release|51,44|51d|0|0
+release|0,44|-|0|1
+release|41,0|-|0|1
+release|41,41|-|0|1
+release|100,44|-|0|1
+release|41,1ff|-|0|1
+release|ff,44|-|1|1
+release|ff,44|ffd|0|0
+release|1,44|-|1|1
+release|41,44|44t,41d|0|0
+# admit|BIOS manufacturer|BIOS product|system manufacturer|system product|console|controllers complete|competing|rejection (~ is null)
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|1|1|0|-
+admit|Razer|Blade 16 - RZ09-0528|Razer|Blade 16 - RZ09-0528|1|1|0|-
+admit|Razer|Blade 16 - RZ09-0483|Razer|Blade 16 - RZ09-0483|1|1|0|-
+admit|Razer|Blade 14 - RZ09-0482|Razer|Blade 14 - RZ09-0482|1|1|0|-
+admit|Razer|Blade 14 - RZ09-0530|Razer|Blade 14 - RZ09-0530|1|1|0|-
+admit|Razer|Blade 15 Base Model (Early 2020) - RZ09-0328|Razer|Blade 15 Base Model (Early 2020) - RZ09-0328|1|1|0|-
+admit|Razer|Blade 18 - RZ09-0484|Razer|Blade 18 - RZ09-0484|1|1|0|-
+admit|razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|1|1|0|UnsupportedModel
+admit|Razer|Blade 16 - RZ09-0581|Razer |Blade 16 - RZ09-0581|1|1|0|UnsupportedModel
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0528|1|1|0|UnsupportedModel
+admit|Razer|blade 16 - rz09-0581|Razer|blade 16 - rz09-0581|1|1|0|UnsupportedModel
+admit|Razer|Blade 16 - RZ09-0581 |Razer|Blade 16 - RZ09-0581 |1|1|0|UnsupportedModel
+admit|Razer|RZ09-0581|Razer|RZ09-0581|1|1|0|UnsupportedModel
+admit|Razer|Blade 16 - RZ09-0582|Razer|Blade 16 - RZ09-0582|1|1|0|UnsupportedModel
+admit|Razer|Blade 18 - RZ09-0509|Razer|Blade 18 - RZ09-0509|1|1|0|UnsupportedModel
+admit|Razer|Blade 15 - RZ09-0328|Razer|Blade 15 - RZ09-0328|1|1|0|UnsupportedModel
+admit|~|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|1|1|0|UnsupportedModel
+admit|Razer|~|Razer|~|1|1|0|UnsupportedModel
+admit|||||1|1|0|UnsupportedModel
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|0|1|0|InactiveConsoleSession
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|1|0|0|IncompleteControllerObservation
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|1|1|1|CompetingController
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|0|0|1|InactiveConsoleSession
+admit|Razer|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|1|0|1|IncompleteControllerObservation
+admit|Razer|Blade 16 - RZ09-0582|Razer|Blade 16 - RZ09-0582|0|0|1|UnsupportedModel
+# order|mode|edges|per edge decision:winner:batch|stop batch|final status|failure (! may have submitted)
+order|accept|A+ A+ A+ A+ A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ A+ A+ A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A+ A+ A+ D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A+ A+ A+ D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ A+ A- A+|f:A:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A+ A+ A- A-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ A+ A- D+|f:A:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A+ A+ A- D-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ A+ D+ A+|f:A:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A+ A+ A+ D+ A-|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ A+ A+ D+ D+|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ A+ A+ D+ D-|f:A:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A+ A+ A+ D- A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ A+ D- A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A+ A+ D- D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A+ A+ D- D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ A- A+ A+|f:A:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ A- A+ A-|f:A:- f:A:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A+ A- A+ D+|f:A:- f:A:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A+ A- A+ D-|f:A:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ A- A- A+|f:A:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A+ A- A- A-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ A- A- D+|f:A:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A+ A- A- D-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ A- D+ A+|f:A:- f:A:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ A+ A- D+ A-|f:A:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ A- D+ D+|f:A:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ A- D+ D-|f:A:- f:A:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A+ A+ A- D- A+|f:A:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A+ A- D- A-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ A- D- D+|f:A:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A+ A- D- D-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ D+ A+ A+|f:A:- f:A:- f:D:A- s:D:- s:D:-|D-|Off|-
+order|accept|A+ A+ D+ A+ A-|f:A:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ D+ A+ D+|f:A:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ D+ A+ D-|f:A:- f:A:- f:D:A- s:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ A+ D+ A- A+|f:A:- f:A:- f:D:A- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ A+ D+ A- A-|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ D+ A- D+|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ D+ A- D-|f:A:- f:A:- f:D:A- f:D:- f:-:-|-|Off|-
+order|accept|A+ A+ D+ D+ A+|f:A:- f:A:- f:D:A- f:D:- s:D:-|D-|Off|-
+order|accept|A+ A+ D+ D+ A-|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ D+ D+ D+|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A+ D+ D+ D-|f:A:- f:A:- f:D:A- f:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ A+ D+ D- A+|f:A:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ A+ D+ D- A-|f:A:- f:A:- f:D:A- s:A:D-A+ f:-:-|-|Off|-
+order|accept|A+ A+ D+ D- D+|f:A:- f:A:- f:D:A- s:A:D-A+ f:D:A-|D-|Off|-
+order|accept|A+ A+ D+ D- D-|f:A:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ A+ D- A+ A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ D- A+ A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A+ D- A+ D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A+ D- A+ D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ D- A- A+|f:A:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A+ D- A- A-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ D- A- D+|f:A:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A+ D- A- D-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A+ D- D+ A+|f:A:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A+ A+ D- D+ A-|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ A+ D- D+ D+|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ A+ D- D+ D-|f:A:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A+ A+ D- D- A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A+ D- D- A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A+ D- D- D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A+ D- D- D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A+ A+ A+|f:A:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A+ A+ A-|f:A:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A- A+ A+ D+|f:A:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A- A+ A+ D-|f:A:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A+ A- A+|f:A:- f:-:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A- A+ A- A-|f:A:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- A+ A- D+|f:A:- f:-:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A- A+ A- D-|f:A:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- A+ D+ A+|f:A:- f:-:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A+ A- A+ D+ A-|f:A:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ A- A+ D+ D+|f:A:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ A- A+ D+ D-|f:A:- f:-:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A+ A- A+ D- A+|f:A:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A+ D- A-|f:A:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A- A+ D- D+|f:A:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A- A+ D- D-|f:A:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A- A+ A+|f:A:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A- A+ A-|f:A:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A- A- A+ D+|f:A:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A- A- A+ D-|f:A:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- A- A- A+|f:A:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A- A- A- A-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- A- A- D+|f:A:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A- A- A- D-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- A- D+ A+|f:A:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ A- A- D+ A-|f:A:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- A- D+ D+|f:A:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- A- D+ D-|f:A:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A+ A- A- D- A+|f:A:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A- A- D- A-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- A- D- D+|f:A:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A- A- D- D-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- D+ A+ A+|f:A:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A+ A- D+ A+ A-|f:A:- f:-:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|A+ A- D+ A+ D+|f:A:- f:-:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|A+ A- D+ A+ D-|f:A:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A+ A- D+ A- A+|f:A:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ A- D+ A- A-|f:A:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- D+ A- D+|f:A:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- D+ A- D-|f:A:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A+ A- D+ D+ A+|f:A:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ A- D+ D+ A-|f:A:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- D+ D+ D+|f:A:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- D+ D+ D-|f:A:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A+ A- D+ D- A+|f:A:- f:-:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A- D+ D- A-|f:A:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- D+ D- D+|f:A:- f:-:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A- D+ D- D-|f:A:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- D- A+ A+|f:A:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- D- A+ A-|f:A:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A+ A- D- A+ D+|f:A:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ A- D- A+ D-|f:A:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ A- D- A- A+|f:A:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A- D- A- A-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- D- A- D+|f:A:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A- D- A- D-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- D- D+ A+|f:A:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ A- D- D+ A-|f:A:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- D- D+ D+|f:A:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ A- D- D+ D-|f:A:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A+ A- D- D- A+|f:A:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ A- D- D- A-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ A- D- D- D+|f:A:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ A- D- D- D-|f:A:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D+ A+ A+ A+|f:A:- f:D:A- s:D:- s:D:- s:D:-|D-|Off|-
+order|accept|A+ D+ A+ A+ A-|f:A:- f:D:A- s:D:- s:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A+ A+ D+|f:A:- f:D:A- s:D:- s:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A+ A+ D-|f:A:- f:D:A- s:D:- s:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ D+ A+ A- A+|f:A:- f:D:A- s:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ D+ A+ A- A-|f:A:- f:D:A- s:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A+ A- D+|f:A:- f:D:A- s:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A+ A- D-|f:A:- f:D:A- s:D:- f:D:- f:-:-|-|Off|-
+order|accept|A+ D+ A+ D+ A+|f:A:- f:D:A- s:D:- f:D:- s:D:-|D-|Off|-
+order|accept|A+ D+ A+ D+ A-|f:A:- f:D:A- s:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A+ D+ D+|f:A:- f:D:A- s:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A+ D+ D-|f:A:- f:D:A- s:D:- f:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ D+ A+ D- A+|f:A:- f:D:A- s:D:- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ D+ A+ D- A-|f:A:- f:D:A- s:D:- s:A:D-A+ f:-:-|-|Off|-
+order|accept|A+ D+ A+ D- D+|f:A:- f:D:A- s:D:- s:A:D-A+ f:D:A-|D-|Off|-
+order|accept|A+ D+ A+ D- D-|f:A:- f:D:A- s:D:- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ D+ A- A+ A+|f:A:- f:D:A- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A+ D+ A- A+ A-|f:A:- f:D:A- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|A+ D+ A- A+ D+|f:A:- f:D:A- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|A+ D+ A- A+ D-|f:A:- f:D:A- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A+ D+ A- A- A+|f:A:- f:D:A- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ D+ A- A- A-|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A- A- D+|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A- A- D-|f:A:- f:D:A- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A+ D+ A- D+ A+|f:A:- f:D:A- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ D+ A- D+ A-|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A- D+ D+|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ A- D+ D-|f:A:- f:D:A- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A+ D+ A- D- A+|f:A:- f:D:A- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ D+ A- D- A-|f:A:- f:D:A- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D+ A- D- D+|f:A:- f:D:A- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ D+ A- D- D-|f:A:- f:D:A- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D+ D+ A+ A+|f:A:- f:D:A- f:D:- s:D:- s:D:-|D-|Off|-
+order|accept|A+ D+ D+ A+ A-|f:A:- f:D:A- f:D:- s:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ D+ A+ D+|f:A:- f:D:A- f:D:- s:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ D+ A+ D-|f:A:- f:D:A- f:D:- s:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ D+ D+ A- A+|f:A:- f:D:A- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ D+ D+ A- A-|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ D+ A- D+|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ D+ A- D-|f:A:- f:D:A- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A+ D+ D+ D+ A+|f:A:- f:D:A- f:D:- f:D:- s:D:-|D-|Off|-
+order|accept|A+ D+ D+ D+ A-|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ D+ D+ D+|f:A:- f:D:A- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D+ D+ D+ D-|f:A:- f:D:A- f:D:- f:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ D+ D+ D- A+|f:A:- f:D:A- f:D:- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ D+ D+ D- A-|f:A:- f:D:A- f:D:- s:A:D-A+ f:-:-|-|Off|-
+order|accept|A+ D+ D+ D- D+|f:A:- f:D:A- f:D:- s:A:D-A+ f:D:A-|D-|Off|-
+order|accept|A+ D+ D+ D- D-|f:A:- f:D:A- f:D:- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ D+ D- A+ A+|f:A:- f:D:A- s:A:D-A+ f:A:- f:A:-|A-|Off|-
+order|accept|A+ D+ D- A+ A-|f:A:- f:D:A- s:A:D-A+ f:A:- f:-:-|-|Off|-
+order|accept|A+ D+ D- A+ D+|f:A:- f:D:A- s:A:D-A+ f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D+ D- A+ D-|f:A:- f:D:A- s:A:D-A+ f:A:- f:A:-|A-|Off|-
+order|accept|A+ D+ D- A- A+|f:A:- f:D:A- s:A:D-A+ f:-:- f:A:-|A-|Off|-
+order|accept|A+ D+ D- A- A-|f:A:- f:D:A- s:A:D-A+ f:-:- f:-:-|-|Off|-
+order|accept|A+ D+ D- A- D+|f:A:- f:D:A- s:A:D-A+ f:-:- f:D:-|D-|Off|-
+order|accept|A+ D+ D- A- D-|f:A:- f:D:A- s:A:D-A+ f:-:- f:-:-|-|Off|-
+order|accept|A+ D+ D- D+ A+|f:A:- f:D:A- s:A:D-A+ f:D:A- s:D:-|D-|Off|-
+order|accept|A+ D+ D- D+ A-|f:A:- f:D:A- s:A:D-A+ f:D:A- f:D:-|D-|Off|-
+order|accept|A+ D+ D- D+ D+|f:A:- f:D:A- s:A:D-A+ f:D:A- f:D:-|D-|Off|-
+order|accept|A+ D+ D- D+ D-|f:A:- f:D:A- s:A:D-A+ f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A+ D+ D- D- A+|f:A:- f:D:A- s:A:D-A+ f:A:- f:A:-|A-|Off|-
+order|accept|A+ D+ D- D- A-|f:A:- f:D:A- s:A:D-A+ f:A:- f:-:-|-|Off|-
+order|accept|A+ D+ D- D- D+|f:A:- f:D:A- s:A:D-A+ f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D+ D- D- D-|f:A:- f:D:A- s:A:D-A+ f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A+ A+ A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A+ A+ A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ D- A+ A+ D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D- A+ A+ D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A+ A- A+|f:A:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ D- A+ A- A-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- A+ A- D+|f:A:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ D- A+ A- D-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- A+ D+ A+|f:A:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A+ D- A+ D+ A-|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ D- A+ D+ D+|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ D- A+ D+ D-|f:A:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A+ D- A+ D- A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A+ D- A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ D- A+ D- D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D- A+ D- D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A- A+ A+|f:A:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A- A+ A-|f:A:- f:A:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A+ D- A- A+ D+|f:A:- f:A:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D- A- A+ D-|f:A:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- A- A- A+|f:A:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ D- A- A- A-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- A- A- D+|f:A:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ D- A- A- D-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- A- D+ A+|f:A:- f:A:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ D- A- D+ A-|f:A:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D- A- D+ D+|f:A:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D- A- D+ D-|f:A:- f:A:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A+ D- A- D- A+|f:A:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ D- A- D- A-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- A- D- D+|f:A:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ D- A- D- D-|f:A:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- D+ A+ A+|f:A:- f:A:- f:D:A- s:D:- s:D:-|D-|Off|-
+order|accept|A+ D- D+ A+ A-|f:A:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|A+ D- D+ A+ D+|f:A:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|A+ D- D+ A+ D-|f:A:- f:A:- f:D:A- s:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ D- D+ A- A+|f:A:- f:A:- f:D:A- f:D:- f:A:D-|A-|Off|-
+order|accept|A+ D- D+ A- A-|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D- D+ A- D+|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D- D+ A- D-|f:A:- f:A:- f:D:A- f:D:- f:-:-|-|Off|-
+order|accept|A+ D- D+ D+ A+|f:A:- f:A:- f:D:A- f:D:- s:D:-|D-|Off|-
+order|accept|A+ D- D+ D+ A-|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D- D+ D+ D+|f:A:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A+ D- D+ D+ D-|f:A:- f:A:- f:D:A- f:D:- s:A:D-A+|A-|Off|-
+order|accept|A+ D- D+ D- A+|f:A:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ D- D+ D- A-|f:A:- f:A:- f:D:A- s:A:D-A+ f:-:-|-|Off|-
+order|accept|A+ D- D+ D- D+|f:A:- f:A:- f:D:A- s:A:D-A+ f:D:A-|D-|Off|-
+order|accept|A+ D- D+ D- D-|f:A:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A+ D- D- A+ A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- D- A+ A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ D- D- A+ D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D- D- A+ D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- D- A- A+|f:A:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A+ D- D- A- A-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- D- A- D+|f:A:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A+ D- D- A- D-|f:A:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A+ D- D- D+ A+|f:A:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A+ D- D- D+ A-|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ D- D- D+ D+|f:A:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A+ D- D- D+ D-|f:A:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A+ D- D- D- A+|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A+ D- D- D- A-|f:A:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A+ D- D- D- D+|f:A:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A+ D- D- D- D-|f:A:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A+ A+ A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A+ A+ A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- A+ A+ A+ D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A+ A+ A+ D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A+ A- A+|f:-:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A+ A+ A- A-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ A+ A- D+|f:-:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A+ A+ A- D-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ A+ D+ A+|f:-:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A- A+ A+ D+ A-|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- A+ A+ D+ D+|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- A+ A+ D+ D-|f:-:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A- A+ A+ D- A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A+ D- A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- A+ A+ D- D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A+ A+ D- D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A- A+ A+|f:-:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A- A+ A-|f:-:- f:A:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A- A+ A- A+ D+|f:-:- f:A:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A+ A- A+ D-|f:-:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ A- A- A+|f:-:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A+ A- A- A-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ A- A- D+|f:-:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A+ A- A- D-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ A- D+ A+|f:-:- f:A:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- A+ A- D+ A-|f:-:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A+ A- D+ D+|f:-:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A+ A- D+ D-|f:-:- f:A:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A- A+ A- D- A+|f:-:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A+ A- D- A-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ A- D- D+|f:-:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A+ A- D- D-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ D+ A+ A+|f:-:- f:A:- f:D:A- s:D:- s:D:-|D-|Off|-
+order|accept|A- A+ D+ A+ A-|f:-:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|A- A+ D+ A+ D+|f:-:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|A- A+ D+ A+ D-|f:-:- f:A:- f:D:A- s:D:- s:A:D-A+|A-|Off|-
+order|accept|A- A+ D+ A- A+|f:-:- f:A:- f:D:A- f:D:- f:A:D-|A-|Off|-
+order|accept|A- A+ D+ A- A-|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A- A+ D+ A- D+|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A- A+ D+ A- D-|f:-:- f:A:- f:D:A- f:D:- f:-:-|-|Off|-
+order|accept|A- A+ D+ D+ A+|f:-:- f:A:- f:D:A- f:D:- s:D:-|D-|Off|-
+order|accept|A- A+ D+ D+ A-|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A- A+ D+ D+ D+|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|A- A+ D+ D+ D-|f:-:- f:A:- f:D:A- f:D:- s:A:D-A+|A-|Off|-
+order|accept|A- A+ D+ D- A+|f:-:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A- A+ D+ D- A-|f:-:- f:A:- f:D:A- s:A:D-A+ f:-:-|-|Off|-
+order|accept|A- A+ D+ D- D+|f:-:- f:A:- f:D:A- s:A:D-A+ f:D:A-|D-|Off|-
+order|accept|A- A+ D+ D- D-|f:-:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|A- A+ D- A+ A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ D- A+ A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- A+ D- A+ D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A+ D- A+ D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ D- A- A+|f:-:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A+ D- A- A-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ D- A- D+|f:-:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A+ D- A- D-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- A+ D- D+ A+|f:-:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A- A+ D- D+ A-|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- A+ D- D+ D+|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- A+ D- D+ D-|f:-:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A- A+ D- D- A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A+ D- D- A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- A+ D- D- D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A+ D- D- D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A+ A+ A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A+ A+ A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- A- A+ A+ D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A- A+ A+ D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A+ A- A+|f:-:- f:-:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A- A+ A- A-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- A+ A- D+|f:-:- f:-:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A- A+ A- D-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- A+ D+ A+|f:-:- f:-:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A- A- A+ D+ A-|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- A- A+ D+ D+|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- A- A+ D+ D-|f:-:- f:-:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A- A- A+ D- A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A+ D- A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- A- A+ D- D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A- A+ D- D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A- A- A- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A- A- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- A- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A- A- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- A- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A- A- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- A- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- A- A- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- A- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- A- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A- A- A- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A- A- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- A- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A- A- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- D+ A+ A+|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- A- D+ A+ A-|f:-:- f:-:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|A- A- D+ A+ D+|f:-:- f:-:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|A- A- D+ A+ D-|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- A- D+ A- A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- A- D+ A- A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- D+ A- D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- D+ A- D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- A- D+ D+ A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- A- D+ D+ A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- D+ D+ D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- D+ D+ D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- A- D+ D- A+|f:-:- f:-:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A- D+ D- A-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- D+ D- D+|f:-:- f:-:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A- D+ D- D-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- D- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- D- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A- A- D- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- A- D- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- A- D- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A- D- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- D- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A- D- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- D- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- A- D- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- D- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- A- D- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A- A- D- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- A- D- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- A- D- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- A- D- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ A+ A+ A+|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|A- D+ A+ A+ A-|f:-:- f:D:- f:A:D- f:A:- s:D:A-D+|D-|Off|-
+order|accept|A- D+ A+ A+ D+|f:-:- f:D:- f:A:D- f:A:- s:A:-|A-|Off|-
+order|accept|A- D+ A+ A+ D-|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|A- D+ A+ A- A+|f:-:- f:D:- f:A:D- s:D:A-D+ f:A:D-|A-|Off|-
+order|accept|A- D+ A+ A- A-|f:-:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|A- D+ A+ A- D+|f:-:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|A- D+ A+ A- D-|f:-:- f:D:- f:A:D- s:D:A-D+ f:-:-|-|Off|-
+order|accept|A- D+ A+ D+ A+|f:-:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|A- D+ A+ D+ A-|f:-:- f:D:- f:A:D- s:A:- s:D:A-D+|D-|Off|-
+order|accept|A- D+ A+ D+ D+|f:-:- f:D:- f:A:D- s:A:- s:A:-|A-|Off|-
+order|accept|A- D+ A+ D+ D-|f:-:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|A- D+ A+ D- A+|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|A- D+ A+ D- A-|f:-:- f:D:- f:A:D- f:A:- f:-:-|-|Off|-
+order|accept|A- D+ A+ D- D+|f:-:- f:D:- f:A:D- f:A:- f:D:A-|D-|Off|-
+order|accept|A- D+ A+ D- D-|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|A- D+ A- A+ A+|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- D+ A- A+ A-|f:-:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|A- D+ A- A+ D+|f:-:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|A- D+ A- A+ D-|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- D+ A- A- A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D+ A- A- A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ A- A- D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ A- A- D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- D+ A- D+ A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D+ A- D+ A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ A- D+ D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ A- D+ D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- D+ A- D- A+|f:-:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D+ A- D- A-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ A- D- D+|f:-:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D+ A- D- D-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ D+ A+ A+|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- D+ D+ A+ A-|f:-:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|A- D+ D+ A+ D+|f:-:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|A- D+ D+ A+ D-|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- D+ D+ A- A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D+ D+ A- A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ D+ A- D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ D+ A- D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- D+ D+ D+ A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D+ D+ D+ A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ D+ D+ D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ D+ D+ D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- D+ D+ D- A+|f:-:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D+ D+ D- A-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ D+ D- D+|f:-:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D+ D+ D- D-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ D- A+ A+|f:-:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D+ D- A+ A-|f:-:- f:D:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A- D+ D- A+ D+|f:-:- f:D:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- D+ D- A+ D-|f:-:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D+ D- A- A+|f:-:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D+ D- A- A-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ D- A- D+|f:-:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D+ D- A- D-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ D- D+ A+|f:-:- f:D:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D+ D- D+ A-|f:-:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ D- D+ D+|f:-:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D+ D- D+ D-|f:-:- f:D:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A- D+ D- D- A+|f:-:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D+ D- D- A-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D+ D- D- D+|f:-:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D+ D- D- D-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- A+ A+ A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- A+ A+ A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- D- A+ A+ D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- D- A+ A+ D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- A+ A- A+|f:-:- f:-:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D- A+ A- A-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- A+ A- D+|f:-:- f:-:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D- A+ A- D-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- A+ D+ A+|f:-:- f:-:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|A- D- A+ D+ A-|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- D- A+ D+ D+|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|A- D- A+ D+ D-|f:-:- f:-:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|A- D- A+ D- A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- A+ D- A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|A- D- A+ D- D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- D- A+ D- D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- A- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- A- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A- D- A- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- D- A- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- A- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D- A- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- A- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D- A- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- A- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D- A- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- A- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- A- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A- D- A- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D- A- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- A- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D- A- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- D+ A+ A+|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- D- D+ A+ A-|f:-:- f:-:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|A- D- D+ A+ D+|f:-:- f:-:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|A- D- D+ A+ D-|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|A- D- D+ A- A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D- D+ A- A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- D+ A- D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- D+ A- D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- D- D+ D+ A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D- D+ D+ A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- D+ D+ D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- D+ D+ D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|A- D- D+ D- A+|f:-:- f:-:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D- D+ D- A-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- D+ D- D+|f:-:- f:-:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D- D+ D- D-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- D- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- D- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|A- D- D- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|A- D- D- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|A- D- D- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D- D- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- D- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D- D- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- D- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|A- D- D- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- D- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|A- D- D- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|A- D- D- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|A- D- D- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|A- D- D- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|A- D- D- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A+ A+ A+ A+|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ A+ A+ A-|f:D:- f:A:D- f:A:- f:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ A+ A+ A+ D+|f:D:- f:A:D- f:A:- f:A:- s:A:-|A-|Off|-
+order|accept|D+ A+ A+ A+ D-|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ A+ A- A+|f:D:- f:A:D- f:A:- s:D:A-D+ f:A:D-|A-|Off|-
+order|accept|D+ A+ A+ A- A-|f:D:- f:A:D- f:A:- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ A+ A+ A- D+|f:D:- f:A:D- f:A:- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ A+ A+ A- D-|f:D:- f:A:D- f:A:- s:D:A-D+ f:-:-|-|Off|-
+order|accept|D+ A+ A+ D+ A+|f:D:- f:A:D- f:A:- s:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ A+ D+ A-|f:D:- f:A:D- f:A:- s:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ A+ A+ D+ D+|f:D:- f:A:D- f:A:- s:A:- s:A:-|A-|Off|-
+order|accept|D+ A+ A+ D+ D-|f:D:- f:A:D- f:A:- s:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ A+ D- A+|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ A+ D- A-|f:D:- f:A:D- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D+ A+ A+ D- D+|f:D:- f:A:D- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ A+ A+ D- D-|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ A- A+ A+|f:D:- f:A:D- s:D:A-D+ f:A:D- f:A:-|A-|Off|-
+order|accept|D+ A+ A- A+ A-|f:D:- f:A:D- s:D:A-D+ f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D+ A+ A- A+ D+|f:D:- f:A:D- s:D:A-D+ f:A:D- s:A:-|A-|Off|-
+order|accept|D+ A+ A- A+ D-|f:D:- f:A:D- s:D:A-D+ f:A:D- f:A:-|A-|Off|-
+order|accept|D+ A+ A- A- A+|f:D:- f:A:D- s:D:A-D+ f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A+ A- A- A-|f:D:- f:A:D- s:D:A-D+ f:D:- f:D:-|D-|Off|-
+order|accept|D+ A+ A- A- D+|f:D:- f:A:D- s:D:A-D+ f:D:- f:D:-|D-|Off|-
+order|accept|D+ A+ A- A- D-|f:D:- f:A:D- s:D:A-D+ f:D:- f:-:-|-|Off|-
+order|accept|D+ A+ A- D+ A+|f:D:- f:A:D- s:D:A-D+ f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A+ A- D+ A-|f:D:- f:A:D- s:D:A-D+ f:D:- f:D:-|D-|Off|-
+order|accept|D+ A+ A- D+ D+|f:D:- f:A:D- s:D:A-D+ f:D:- f:D:-|D-|Off|-
+order|accept|D+ A+ A- D+ D-|f:D:- f:A:D- s:D:A-D+ f:D:- f:-:-|-|Off|-
+order|accept|D+ A+ A- D- A+|f:D:- f:A:D- s:D:A-D+ f:-:- f:A:-|A-|Off|-
+order|accept|D+ A+ A- D- A-|f:D:- f:A:D- s:D:A-D+ f:-:- f:-:-|-|Off|-
+order|accept|D+ A+ A- D- D+|f:D:- f:A:D- s:D:A-D+ f:-:- f:D:-|D-|Off|-
+order|accept|D+ A+ A- D- D-|f:D:- f:A:D- s:D:A-D+ f:-:- f:-:-|-|Off|-
+order|accept|D+ A+ D+ A+ A+|f:D:- f:A:D- s:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D+ A+ A-|f:D:- f:A:D- s:A:- f:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ A+ D+ A+ D+|f:D:- f:A:D- s:A:- f:A:- s:A:-|A-|Off|-
+order|accept|D+ A+ D+ A+ D-|f:D:- f:A:D- s:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D+ A- A+|f:D:- f:A:D- s:A:- s:D:A-D+ f:A:D-|A-|Off|-
+order|accept|D+ A+ D+ A- A-|f:D:- f:A:D- s:A:- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ A+ D+ A- D+|f:D:- f:A:D- s:A:- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ A+ D+ A- D-|f:D:- f:A:D- s:A:- s:D:A-D+ f:-:-|-|Off|-
+order|accept|D+ A+ D+ D+ A+|f:D:- f:A:D- s:A:- s:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D+ D+ A-|f:D:- f:A:D- s:A:- s:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ A+ D+ D+ D+|f:D:- f:A:D- s:A:- s:A:- s:A:-|A-|Off|-
+order|accept|D+ A+ D+ D+ D-|f:D:- f:A:D- s:A:- s:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D+ D- A+|f:D:- f:A:D- s:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D+ D- A-|f:D:- f:A:D- s:A:- f:A:- f:-:-|-|Off|-
+order|accept|D+ A+ D+ D- D+|f:D:- f:A:D- s:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ A+ D+ D- D-|f:D:- f:A:D- s:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D- A+ A+|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D- A+ A-|f:D:- f:A:D- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D+ A+ D- A+ D+|f:D:- f:A:D- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ A+ D- A+ D-|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D- A- A+|f:D:- f:A:D- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ A+ D- A- A-|f:D:- f:A:D- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A+ D- A- D+|f:D:- f:A:D- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ A+ D- A- D-|f:D:- f:A:D- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A+ D- D+ A+|f:D:- f:A:D- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|D+ A+ D- D+ A-|f:D:- f:A:D- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D+ A+ D- D+ D+|f:D:- f:A:D- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D+ A+ D- D+ D-|f:D:- f:A:D- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|D+ A+ D- D- A+|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A+ D- D- A-|f:D:- f:A:D- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D+ A+ D- D- D+|f:D:- f:A:D- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ A+ D- D- D-|f:D:- f:A:D- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A+ A+ A+|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A+ A+ A-|f:D:- f:D:- f:A:D- f:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ A- A+ A+ D+|f:D:- f:D:- f:A:D- f:A:- s:A:-|A-|Off|-
+order|accept|D+ A- A+ A+ D-|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A+ A- A+|f:D:- f:D:- f:A:D- s:D:A-D+ f:A:D-|A-|Off|-
+order|accept|D+ A- A+ A- A-|f:D:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ A- A+ A- D+|f:D:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ A- A+ A- D-|f:D:- f:D:- f:A:D- s:D:A-D+ f:-:-|-|Off|-
+order|accept|D+ A- A+ D+ A+|f:D:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A+ D+ A-|f:D:- f:D:- f:A:D- s:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ A- A+ D+ D+|f:D:- f:D:- f:A:D- s:A:- s:A:-|A-|Off|-
+order|accept|D+ A- A+ D+ D-|f:D:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A+ D- A+|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A+ D- A-|f:D:- f:D:- f:A:D- f:A:- f:-:-|-|Off|-
+order|accept|D+ A- A+ D- D+|f:D:- f:D:- f:A:D- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ A- A+ D- D-|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- A- A+ A+|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ A- A- A+ A-|f:D:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D+ A- A- A+ D+|f:D:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D+ A- A- A+ D-|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ A- A- A- A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A- A- A- A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- A- A- D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- A- A- D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ A- A- D+ A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A- A- D+ A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- A- D+ D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- A- D+ D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ A- A- D- A+|f:D:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ A- A- D- A-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- A- D- D+|f:D:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ A- A- D- D-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- D+ A+ A+|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ A- D+ A+ A-|f:D:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D+ A- D+ A+ D+|f:D:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D+ A- D+ A+ D-|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ A- D+ A- A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A- D+ A- A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- D+ A- D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- D+ A- D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ A- D+ D+ A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A- D+ D+ A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- D+ D+ D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- D+ D+ D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ A- D+ D- A+|f:D:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ A- D+ D- A-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- D+ D- D+|f:D:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ A- D+ D- D-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- D- A+ A+|f:D:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- D- A+ A-|f:D:- f:D:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D+ A- D- A+ D+|f:D:- f:D:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ A- D- A+ D-|f:D:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ A- D- A- A+|f:D:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ A- D- A- A-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- D- A- D+|f:D:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ A- D- A- D-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- D- D+ A+|f:D:- f:D:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ A- D- D+ A-|f:D:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- D- D+ D+|f:D:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ A- D- D+ D-|f:D:- f:D:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D+ A- D- D- A+|f:D:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ A- D- D- A-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ A- D- D- D+|f:D:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ A- D- D- D-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ A+ A+ A+|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ A+ A+ A-|f:D:- f:D:- f:A:D- f:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ D+ A+ A+ D+|f:D:- f:D:- f:A:D- f:A:- s:A:-|A-|Off|-
+order|accept|D+ D+ A+ A+ D-|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ A+ A- A+|f:D:- f:D:- f:A:D- s:D:A-D+ f:A:D-|A-|Off|-
+order|accept|D+ D+ A+ A- A-|f:D:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ D+ A+ A- D+|f:D:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D+ D+ A+ A- D-|f:D:- f:D:- f:A:D- s:D:A-D+ f:-:-|-|Off|-
+order|accept|D+ D+ A+ D+ A+|f:D:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ A+ D+ A-|f:D:- f:D:- f:A:D- s:A:- s:D:A-D+|D-|Off|-
+order|accept|D+ D+ A+ D+ D+|f:D:- f:D:- f:A:D- s:A:- s:A:-|A-|Off|-
+order|accept|D+ D+ A+ D+ D-|f:D:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ A+ D- A+|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ A+ D- A-|f:D:- f:D:- f:A:D- f:A:- f:-:-|-|Off|-
+order|accept|D+ D+ A+ D- D+|f:D:- f:D:- f:A:D- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ D+ A+ D- D-|f:D:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ A- A+ A+|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ D+ A- A+ A-|f:D:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D+ D+ A- A+ D+|f:D:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D+ D+ A- A+ D-|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ D+ A- A- A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D+ A- A- A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ A- A- D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ A- A- D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D+ A- D+ A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D+ A- D+ A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ A- D+ D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ A- D+ D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D+ A- D- A+|f:D:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D+ A- D- A-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ A- D- D+|f:D:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D+ A- D- D-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ D+ A+ A+|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ D+ D+ A+ A-|f:D:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D+ D+ D+ A+ D+|f:D:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D+ D+ D+ A+ D-|f:D:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ D+ D+ A- A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D+ D+ A- A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ D+ A- D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ D+ A- D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D+ D+ D+ A+|f:D:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D+ D+ D+ A-|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ D+ D+ D+|f:D:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ D+ D+ D-|f:D:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D+ D+ D- A+|f:D:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D+ D+ D- A-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ D+ D- D+|f:D:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D+ D+ D- D-|f:D:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ D- A+ A+|f:D:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ D- A+ A-|f:D:- f:D:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D+ D+ D- A+ D+|f:D:- f:D:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ D+ D- A+ D-|f:D:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D+ D- A- A+|f:D:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D+ D- A- A-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ D- A- D+|f:D:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D+ D- A- D-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ D- D+ A+|f:D:- f:D:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D+ D- D+ A-|f:D:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ D- D+ D+|f:D:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D+ D- D+ D-|f:D:- f:D:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D+ D- D- A+|f:D:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D+ D- D- A-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D+ D- D- D+|f:D:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D+ D- D- D-|f:D:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- A+ A+ A+|f:D:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- A+ A+ A-|f:D:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D+ D- A+ A+ D+|f:D:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ D- A+ A+ D-|f:D:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- A+ A- A+|f:D:- f:-:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D- A+ A- A-|f:D:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- A+ A- D+|f:D:- f:-:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D- A+ A- D-|f:D:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- A+ D+ A+|f:D:- f:-:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|D+ D- A+ D+ A-|f:D:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D+ D- A+ D+ D+|f:D:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D+ D- A+ D+ D-|f:D:- f:-:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|D+ D- A+ D- A+|f:D:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- A+ D- A-|f:D:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D+ D- A+ D- D+|f:D:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ D- A+ D- D-|f:D:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- A- A+ A+|f:D:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- A- A+ A-|f:D:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D+ D- A- A+ D+|f:D:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ D- A- A+ D-|f:D:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- A- A- A+|f:D:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D- A- A- A-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- A- A- D+|f:D:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D- A- A- D-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- A- D+ A+|f:D:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D- A- D+ A-|f:D:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- A- D+ D+|f:D:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- A- D+ D-|f:D:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D- A- D- A+|f:D:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D- A- D- A-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- A- D- D+|f:D:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D- A- D- D-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- D+ A+ A+|f:D:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ D- D+ A+ A-|f:D:- f:-:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D+ D- D+ A+ D+|f:D:- f:-:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D+ D- D+ A+ D-|f:D:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D+ D- D+ A- A+|f:D:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D- D+ A- A-|f:D:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- D+ A- D+|f:D:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- D+ A- D-|f:D:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D- D+ D+ A+|f:D:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D- D+ D+ A-|f:D:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- D+ D+ D+|f:D:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- D+ D+ D-|f:D:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D- D+ D- A+|f:D:- f:-:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D- D+ D- A-|f:D:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- D+ D- D+|f:D:- f:-:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D- D+ D- D-|f:D:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- D- A+ A+|f:D:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- D- A+ A-|f:D:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D+ D- D- A+ D+|f:D:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D+ D- D- A+ D-|f:D:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D+ D- D- A- A+|f:D:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D- D- A- A-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- D- A- D+|f:D:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D- D- A- D-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- D- D+ A+|f:D:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D+ D- D- D+ A-|f:D:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- D- D+ D+|f:D:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D+ D- D- D+ D-|f:D:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D+ D- D- D- A+|f:D:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D+ D- D- D- A-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D+ D- D- D- D+|f:D:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D+ D- D- D- D-|f:D:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ A+ A+ A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ A+ A+ A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- A+ A+ A+ D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A+ A+ A+ D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ A+ A- A+|f:-:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A+ A+ A- A-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ A+ A- D+|f:-:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A+ A+ A- D-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ A+ D+ A+|f:-:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|D- A+ A+ D+ A-|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- A+ A+ D+ D+|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- A+ A+ D+ D-|f:-:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|D- A+ A+ D- A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ A+ D- A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- A+ A+ D- D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A+ A+ D- D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ A- A+ A+|f:-:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ A- A+ A-|f:-:- f:A:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D- A+ A- A+ D+|f:-:- f:A:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A+ A- A+ D-|f:-:- f:A:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ A- A- A+|f:-:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A+ A- A- A-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ A- A- D+|f:-:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A+ A- A- D-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ A- D+ A+|f:-:- f:A:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- A+ A- D+ A-|f:-:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A+ A- D+ D+|f:-:- f:A:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A+ A- D+ D-|f:-:- f:A:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D- A+ A- D- A+|f:-:- f:A:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A+ A- D- A-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ A- D- D+|f:-:- f:A:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A+ A- D- D-|f:-:- f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ D+ A+ A+|f:-:- f:A:- f:D:A- s:D:- s:D:-|D-|Off|-
+order|accept|D- A+ D+ A+ A-|f:-:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|D- A+ D+ A+ D+|f:-:- f:A:- f:D:A- s:D:- f:D:-|D-|Off|-
+order|accept|D- A+ D+ A+ D-|f:-:- f:A:- f:D:A- s:D:- s:A:D-A+|A-|Off|-
+order|accept|D- A+ D+ A- A+|f:-:- f:A:- f:D:A- f:D:- f:A:D-|A-|Off|-
+order|accept|D- A+ D+ A- A-|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|D- A+ D+ A- D+|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|D- A+ D+ A- D-|f:-:- f:A:- f:D:A- f:D:- f:-:-|-|Off|-
+order|accept|D- A+ D+ D+ A+|f:-:- f:A:- f:D:A- f:D:- s:D:-|D-|Off|-
+order|accept|D- A+ D+ D+ A-|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|D- A+ D+ D+ D+|f:-:- f:A:- f:D:A- f:D:- f:D:-|D-|Off|-
+order|accept|D- A+ D+ D+ D-|f:-:- f:A:- f:D:A- f:D:- s:A:D-A+|A-|Off|-
+order|accept|D- A+ D+ D- A+|f:-:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|D- A+ D+ D- A-|f:-:- f:A:- f:D:A- s:A:D-A+ f:-:-|-|Off|-
+order|accept|D- A+ D+ D- D+|f:-:- f:A:- f:D:A- s:A:D-A+ f:D:A-|D-|Off|-
+order|accept|D- A+ D+ D- D-|f:-:- f:A:- f:D:A- s:A:D-A+ f:A:-|A-|Off|-
+order|accept|D- A+ D- A+ A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ D- A+ A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- A+ D- A+ D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A+ D- A+ D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ D- A- A+|f:-:- f:A:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A+ D- A- A-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ D- A- D+|f:-:- f:A:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A+ D- A- D-|f:-:- f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- A+ D- D+ A+|f:-:- f:A:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|D- A+ D- D+ A-|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- A+ D- D+ D+|f:-:- f:A:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- A+ D- D+ D-|f:-:- f:A:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|D- A+ D- D- A+|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A+ D- D- A-|f:-:- f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- A+ D- D- D+|f:-:- f:A:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A+ D- D- D-|f:-:- f:A:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A+ A+ A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A+ A+ A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- A- A+ A+ D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A- A+ A+ D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A+ A- A+|f:-:- f:-:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A- A+ A- A-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- A+ A- D+|f:-:- f:-:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A- A+ A- D-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- A+ D+ A+|f:-:- f:-:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|D- A- A+ D+ A-|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- A- A+ D+ D+|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- A- A+ D+ D-|f:-:- f:-:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|D- A- A+ D- A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A+ D- A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- A- A+ D- D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A- A+ D- D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D- A- A- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A- A- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- A- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A- A- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- A- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A- A- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- A- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- A- A- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- A- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- A- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D- A- A- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A- A- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- A- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A- A- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- D+ A+ A+|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- A- D+ A+ A-|f:-:- f:-:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D- A- D+ A+ D+|f:-:- f:-:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D- A- D+ A+ D-|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- A- D+ A- A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- A- D+ A- A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- D+ A- D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- D+ A- D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- A- D+ D+ A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- A- D+ D+ A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- D+ D+ D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- D+ D+ D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- A- D+ D- A+|f:-:- f:-:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A- D+ D- A-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- D+ D- D+|f:-:- f:-:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A- D+ D- D-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- D- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- D- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D- A- D- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- A- D- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- A- D- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A- D- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- D- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A- D- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- D- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- A- D- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- D- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- A- D- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D- A- D- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- A- D- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- A- D- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- A- D- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ A+ A+ A+|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D- D+ A+ A+ A-|f:-:- f:D:- f:A:D- f:A:- s:D:A-D+|D-|Off|-
+order|accept|D- D+ A+ A+ D+|f:-:- f:D:- f:A:D- f:A:- s:A:-|A-|Off|-
+order|accept|D- D+ A+ A+ D-|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D- D+ A+ A- A+|f:-:- f:D:- f:A:D- s:D:A-D+ f:A:D-|A-|Off|-
+order|accept|D- D+ A+ A- A-|f:-:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D- D+ A+ A- D+|f:-:- f:D:- f:A:D- s:D:A-D+ f:D:-|D-|Off|-
+order|accept|D- D+ A+ A- D-|f:-:- f:D:- f:A:D- s:D:A-D+ f:-:-|-|Off|-
+order|accept|D- D+ A+ D+ A+|f:-:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|D- D+ A+ D+ A-|f:-:- f:D:- f:A:D- s:A:- s:D:A-D+|D-|Off|-
+order|accept|D- D+ A+ D+ D+|f:-:- f:D:- f:A:D- s:A:- s:A:-|A-|Off|-
+order|accept|D- D+ A+ D+ D-|f:-:- f:D:- f:A:D- s:A:- f:A:-|A-|Off|-
+order|accept|D- D+ A+ D- A+|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D- D+ A+ D- A-|f:-:- f:D:- f:A:D- f:A:- f:-:-|-|Off|-
+order|accept|D- D+ A+ D- D+|f:-:- f:D:- f:A:D- f:A:- f:D:A-|D-|Off|-
+order|accept|D- D+ A+ D- D-|f:-:- f:D:- f:A:D- f:A:- f:A:-|A-|Off|-
+order|accept|D- D+ A- A+ A+|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- D+ A- A+ A-|f:-:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D- D+ A- A+ D+|f:-:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D- D+ A- A+ D-|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- D+ A- A- A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D+ A- A- A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ A- A- D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ A- A- D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- D+ A- D+ A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D+ A- D+ A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ A- D+ D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ A- D+ D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- D+ A- D- A+|f:-:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D+ A- D- A-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ A- D- D+|f:-:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D+ A- D- D-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ D+ A+ A+|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- D+ D+ A+ A-|f:-:- f:D:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D- D+ D+ A+ D+|f:-:- f:D:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D- D+ D+ A+ D-|f:-:- f:D:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- D+ D+ A- A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D+ D+ A- A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ D+ A- D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ D+ A- D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- D+ D+ D+ A+|f:-:- f:D:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D+ D+ D+ A-|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ D+ D+ D+|f:-:- f:D:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ D+ D+ D-|f:-:- f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- D+ D+ D- A+|f:-:- f:D:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D+ D+ D- A-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ D+ D- D+|f:-:- f:D:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D+ D+ D- D-|f:-:- f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ D- A+ A+|f:-:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D+ D- A+ A-|f:-:- f:D:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D- D+ D- A+ D+|f:-:- f:D:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- D+ D- A+ D-|f:-:- f:D:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D+ D- A- A+|f:-:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D+ D- A- A-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ D- A- D+|f:-:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D+ D- A- D-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ D- D+ A+|f:-:- f:D:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D+ D- D+ A-|f:-:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ D- D+ D+|f:-:- f:D:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D+ D- D+ D-|f:-:- f:D:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D- D+ D- D- A+|f:-:- f:D:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D+ D- D- A-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D+ D- D- D+|f:-:- f:D:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D+ D- D- D-|f:-:- f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- A+ A+ A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- A+ A+ A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- D- A+ A+ D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- D- A+ A+ D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- A+ A- A+|f:-:- f:-:- f:A:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D- A+ A- A-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- A+ A- D+|f:-:- f:-:- f:A:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D- A+ A- D-|f:-:- f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- A+ D+ A+|f:-:- f:-:- f:A:- f:D:A- s:D:-|D-|Off|-
+order|accept|D- D- A+ D+ A-|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- D- A+ D+ D+|f:-:- f:-:- f:A:- f:D:A- f:D:-|D-|Off|-
+order|accept|D- D- A+ D+ D-|f:-:- f:-:- f:A:- f:D:A- s:A:D-A+|A-|Off|-
+order|accept|D- D- A+ D- A+|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- A+ D- A-|f:-:- f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|accept|D- D- A+ D- D+|f:-:- f:-:- f:A:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- D- A+ D- D-|f:-:- f:-:- f:A:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- A- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- A- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D- D- A- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- D- A- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- A- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D- A- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- A- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D- A- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- A- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D- A- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- A- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- A- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D- D- A- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D- A- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- A- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D- A- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- D+ A+ A+|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- D- D+ A+ A-|f:-:- f:-:- f:D:- f:A:D- s:D:A-D+|D-|Off|-
+order|accept|D- D- D+ A+ D+|f:-:- f:-:- f:D:- f:A:D- s:A:-|A-|Off|-
+order|accept|D- D- D+ A+ D-|f:-:- f:-:- f:D:- f:A:D- f:A:-|A-|Off|-
+order|accept|D- D- D+ A- A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D- D+ A- A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- D+ A- D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- D+ A- D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- D- D+ D+ A+|f:-:- f:-:- f:D:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D- D+ D+ A-|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- D+ D+ D+|f:-:- f:-:- f:D:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- D+ D+ D-|f:-:- f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|accept|D- D- D+ D- A+|f:-:- f:-:- f:D:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D- D+ D- A-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- D+ D- D+|f:-:- f:-:- f:D:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D- D+ D- D-|f:-:- f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- D- A+ A+|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- D- A+ A-|f:-:- f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|accept|D- D- D- A+ D+|f:-:- f:-:- f:-:- f:A:- f:D:A-|D-|Off|-
+order|accept|D- D- D- A+ D-|f:-:- f:-:- f:-:- f:A:- f:A:-|A-|Off|-
+order|accept|D- D- D- A- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D- D- A- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- D- A- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D- D- A- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- D- D+ A+|f:-:- f:-:- f:-:- f:D:- f:A:D-|A-|Off|-
+order|accept|D- D- D- D+ A-|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- D- D+ D+|f:-:- f:-:- f:-:- f:D:- f:D:-|D-|Off|-
+order|accept|D- D- D- D+ D-|f:-:- f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|accept|D- D- D- D- A+|f:-:- f:-:- f:-:- f:-:- f:A:-|A-|Off|-
+order|accept|D- D- D- D- A-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|accept|D- D- D- D- D+|f:-:- f:-:- f:-:- f:-:- f:D:-|D-|Off|-
+order|accept|D- D- D- D- D-|f:-:- f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A+ A+ A+ A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A+ A+ A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|A+ A+ A+ D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A+ A+ A+ D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A+ A- A+|f:A:- f:A:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A+ A- A-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|A+ A+ A- D+|f:A:- f:A:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A+ A+ A- D-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|A+ A+ D+ A+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ A+ D+ A-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ A+ D+ D+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ A+ D+ D-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ A+ D- A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A+ D- A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|A+ A+ D- D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A+ A+ D- D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A- A+ A+|f:A:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A- A+ A-|f:A:- f:-:- f:A:- f:-:-|-|Off|-
+order|short|A+ A- A+ D+|f:A:- f:-:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A+ A- A+ D-|f:A:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A- A- A+|f:A:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A- A- A-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A+ A- A- D+|f:A:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A+ A- A- D-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A+ A- D+ A+|f:A:- f:-:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|A+ A- D+ A-|f:A:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A+ A- D+ D+|f:A:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A+ A- D+ D-|f:A:- f:-:- f:D:- f:-:-|-|Off|-
+order|short|A+ A- D- A+|f:A:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ A- D- A-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A+ A- D- D+|f:A:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A+ A- D- D-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A+ D+ A+ A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A+ A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A+ D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A+ D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A- A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A- A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A- D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ A- D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D+ A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D+ A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D+ D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D+ D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D- A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D- A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D- D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D+ D- D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D- A+ A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ D- A+ A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|A+ D- A+ D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A+ D- A+ D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ D- A- A+|f:A:- f:A:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ D- A- A-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|A+ D- A- D+|f:A:- f:A:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A+ D- A- D-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|A+ D- D+ A+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D- D+ A-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D- D+ D+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D- D+ D-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A+ D- D- A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A+ D- D- A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|A+ D- D- D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A+ D- D- D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A+ A+ A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A+ A+ A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|A- A+ A+ D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A- A+ A+ D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A+ A- A+|f:-:- f:A:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A+ A- A-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|A- A+ A- D+|f:-:- f:A:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- A+ A- D-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|A- A+ D+ A+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- A+ D+ A-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- A+ D+ D+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- A+ D+ D-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- A+ D- A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A+ D- A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|A- A+ D- D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A- A+ D- D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|short|A- A- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A- A- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- A- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- A- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- A- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|A- A- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- A- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- A- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|short|A- A- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- A- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- A- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- A- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- D+ A+ A+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- D+ A+ A-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- D+ A+ D+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- D+ A+ D-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|A- D+ A- A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|A- D+ A- A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D+ A- D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D+ A- D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|A- D+ D+ A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|A- D+ D+ A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D+ D+ D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D+ D+ D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|A- D+ D- A+|f:-:- f:D:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- D+ D- A-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|A- D+ D- D+|f:-:- f:D:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D+ D- D-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|A- D- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- D- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|short|A- D- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|A- D- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- D- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- D- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- D- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- D- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|A- D- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|short|A- D- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|A- D- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|A- D- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|A- D- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D+ A+ A+ A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A+ A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A+ D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A+ D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A- A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A- A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A- D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ A- D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D+ A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D+ A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D+ D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D+ D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D- A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D- A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D- D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A+ D- D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A- A+ A+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A- A+ A-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A- A+ D+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A- A+ D-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ A- A- A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D+ A- A- A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ A- A- D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ A- A- D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|D+ A- D+ A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D+ A- D+ A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ A- D+ D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ A- D+ D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|D+ A- D- A+|f:D:- f:D:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D+ A- D- A-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|D+ A- D- D+|f:D:- f:D:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ A- D- D-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|D+ D+ A+ A+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ D+ A+ A-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ D+ A+ D+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ D+ A+ D-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D+ D+ A- A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D+ D+ A- A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D+ A- D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D+ A- D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|D+ D+ D+ A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D+ D+ D+ A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D+ D+ D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D+ D+ D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|D+ D+ D- A+|f:D:- f:D:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D+ D+ D- A-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|D+ D+ D- D+|f:D:- f:D:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D+ D- D-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|D+ D- A+ A+|f:D:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D+ D- A+ A-|f:D:- f:-:- f:A:- f:-:-|-|Off|-
+order|short|D+ D- A+ D+|f:D:- f:-:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|D+ D- A+ D-|f:D:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D+ D- A- A+|f:D:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D+ D- A- A-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D+ D- A- D+|f:D:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D- A- D-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D+ D- D+ A+|f:D:- f:-:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D+ D- D+ A-|f:D:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D- D+ D+|f:D:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D- D+ D-|f:D:- f:-:- f:D:- f:-:-|-|Off|-
+order|short|D+ D- D- A+|f:D:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D+ D- D- A-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D+ D- D- D+|f:D:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D+ D- D- D-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- A+ A+ A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A+ A+ A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|D- A+ A+ D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|D- A+ A+ D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A+ A- A+|f:-:- f:A:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A+ A- A-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|D- A+ A- D+|f:-:- f:A:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- A+ A- D-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|short|D- A+ D+ A+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- A+ D+ A-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- A+ D+ D+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- A+ D+ D-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- A+ D- A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A+ D- A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|short|D- A+ D- D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|D- A+ D- D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|short|D- A- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|D- A- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- A- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- A- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- A- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D- A- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- A- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- A- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|short|D- A- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- A- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- A- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- A- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- D+ A+ A+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- D+ A+ A-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- D+ A+ D+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- D+ A+ D-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputCountMismatch!
+order|short|D- D+ A- A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D- D+ A- A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D+ A- D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D+ A- D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|D- D+ D+ A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D- D+ D+ A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D+ D+ D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D+ D+ D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|short|D- D+ D- A+|f:-:- f:D:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- D+ D- A-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|D- D+ D- D+|f:-:- f:D:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D+ D- D-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|short|D- D- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- D- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|short|D- D- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputCountMismatch!
+order|short|D- D- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- D- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- D- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- D- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- D- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputCountMismatch!
+order|short|D- D- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|short|D- D- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputCountMismatch!
+order|short|D- D- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|short|D- D- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputCountMismatch!
+order|short|D- D- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A+ A+ A+ A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A+ A+ A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|A+ A+ A+ D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A+ A+ A+ D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A+ A- A+|f:A:- f:A:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A+ A- A-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|A+ A+ A- D+|f:A:- f:A:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A+ A+ A- D-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|A+ A+ D+ A+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ A+ D+ A-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ A+ D+ D+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ A+ D+ D-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ A+ D- A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A+ D- A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|A+ A+ D- D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A+ A+ D- D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A- A+ A+|f:A:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A- A+ A-|f:A:- f:-:- f:A:- f:-:-|-|Off|-
+order|throw|A+ A- A+ D+|f:A:- f:-:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A+ A- A+ D-|f:A:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A- A- A+|f:A:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A- A- A-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A+ A- A- D+|f:A:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A+ A- A- D-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A+ A- D+ A+|f:A:- f:-:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|A+ A- D+ A-|f:A:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A+ A- D+ D+|f:A:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A+ A- D+ D-|f:A:- f:-:- f:D:- f:-:-|-|Off|-
+order|throw|A+ A- D- A+|f:A:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ A- D- A-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A+ A- D- D+|f:A:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A+ A- D- D-|f:A:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A+ D+ A+ A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A+ A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A+ D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A+ D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A- A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A- A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A- D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ A- D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D+ A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D+ A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D+ D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D+ D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D- A+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D- A-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D- D+|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D+ D- D-|f:A:- b:-:A- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D- A+ A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ D- A+ A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|A+ D- A+ D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A+ D- A+ D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ D- A- A+|f:A:- f:A:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ D- A- A-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|A+ D- A- D+|f:A:- f:A:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A+ D- A- D-|f:A:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|A+ D- D+ A+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D- D+ A-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D- D+ D+|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D- D+ D-|f:A:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A+ D- D- A+|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A+ D- D- A-|f:A:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|A+ D- D- D+|f:A:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A+ D- D- D-|f:A:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A+ A+ A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A+ A+ A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|A- A+ A+ D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A- A+ A+ D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A+ A- A+|f:-:- f:A:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A+ A- A-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|A- A+ A- D+|f:-:- f:A:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- A+ A- D-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|A- A+ D+ A+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A- A+ D+ A-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A- A+ D+ D+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A- A+ D+ D-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|A- A+ D- A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A+ D- A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|A- A+ D- D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A- A+ D- D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|throw|A- A- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A- A- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- A- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- A- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- A- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|A- A- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- A- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- A- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|throw|A- A- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- A- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- A- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- A- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- D+ A+ A+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|A- D+ A+ A-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|A- D+ A+ D+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|A- D+ A+ D-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|A- D+ A- A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|A- D+ A- A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D+ A- D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D+ A- D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|A- D+ D+ A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|A- D+ D+ A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D+ D+ D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D+ D+ D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|A- D+ D- A+|f:-:- f:D:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- D+ D- A-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|A- D+ D- D+|f:-:- f:D:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D+ D- D-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|A- D- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- D- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|throw|A- D- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|A- D- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- D- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- D- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- D- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- D- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|A- D- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|throw|A- D- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|A- D- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|A- D- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|A- D- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D+ A+ A+ A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A+ A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A+ D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A+ D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A- A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A- A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A- D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ A- D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D+ A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D+ A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D+ D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D+ D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D- A+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D- A-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D- D+|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A+ D- D-|f:D:- b:-:D- p:-:- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A- A+ A+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A- A+ A-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A- A+ D+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A- A+ D-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ A- A- A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D+ A- A- A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ A- A- D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ A- A- D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|D+ A- D+ A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D+ A- D+ A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ A- D+ D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ A- D+ D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|D+ A- D- A+|f:D:- f:D:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D+ A- D- A-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|D+ A- D- D+|f:D:- f:D:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ A- D- D-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|D+ D+ A+ A+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ D+ A+ A-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ D+ A+ D+|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ D+ A+ D-|f:D:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D+ D+ A- A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D+ D+ A- A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D+ A- D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D+ A- D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|D+ D+ D+ A+|f:D:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D+ D+ D+ A-|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D+ D+ D+|f:D:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D+ D+ D-|f:D:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|D+ D+ D- A+|f:D:- f:D:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D+ D+ D- A-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|D+ D+ D- D+|f:D:- f:D:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D+ D- D-|f:D:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|D+ D- A+ A+|f:D:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D+ D- A+ A-|f:D:- f:-:- f:A:- f:-:-|-|Off|-
+order|throw|D+ D- A+ D+|f:D:- f:-:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|D+ D- A+ D-|f:D:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D+ D- A- A+|f:D:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D+ D- A- A-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D+ D- A- D+|f:D:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D- A- D-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D+ D- D+ A+|f:D:- f:-:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D+ D- D+ A-|f:D:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D- D+ D+|f:D:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D- D+ D-|f:D:- f:-:- f:D:- f:-:-|-|Off|-
+order|throw|D+ D- D- A+|f:D:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D+ D- D- A-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D+ D- D- D+|f:D:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D+ D- D- D-|f:D:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- A+ A+ A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A+ A+ A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|D- A+ A+ D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|D- A+ A+ D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A+ A- A+|f:-:- f:A:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A+ A- A-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|D- A+ A- D+|f:-:- f:A:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- A+ A- D-|f:-:- f:A:- f:-:- f:-:-|-|Off|-
+order|throw|D- A+ D+ A+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|D- A+ D+ A-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|D- A+ D+ D+|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|D- A+ D+ D-|f:-:- f:A:- b:-:A- p:-:-|-|Failed|OutputFailed!
+order|throw|D- A+ D- A+|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A+ D- A-|f:-:- f:A:- f:A:- f:-:-|-|Off|-
+order|throw|D- A+ D- D+|f:-:- f:A:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|D- A+ D- D-|f:-:- f:A:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|throw|D- A- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|D- A- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- A- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- A- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- A- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D- A- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- A- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- A- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|throw|D- A- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- A- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- A- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- A- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- D+ A+ A+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D- D+ A+ A-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D- D+ A+ D+|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D- D+ A+ D-|f:-:- f:D:- b:-:D- p:-:-|-|Failed|OutputFailed!
+order|throw|D- D+ A- A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D- D+ A- A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D+ A- D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D+ A- D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|D- D+ D+ A+|f:-:- f:D:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D- D+ D+ A-|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D+ D+ D+|f:-:- f:D:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D+ D+ D-|f:-:- f:D:- f:D:- f:-:-|-|Off|-
+order|throw|D- D+ D- A+|f:-:- f:D:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- D+ D- A-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|D- D+ D- D+|f:-:- f:D:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D+ D- D-|f:-:- f:D:- f:-:- f:-:-|-|Off|-
+order|throw|D- D- A+ A+|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- D- A+ A-|f:-:- f:-:- f:A:- f:-:-|-|Off|-
+order|throw|D- D- A+ D+|f:-:- f:-:- f:A:- b:-:A-|-|Failed|OutputFailed!
+order|throw|D- D- A+ D-|f:-:- f:-:- f:A:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- D- A- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- D- A- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- D- A- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D- A- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- D- D+ A+|f:-:- f:-:- f:D:- b:-:D-|-|Failed|OutputFailed!
+order|throw|D- D- D+ A-|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D- D+ D+|f:-:- f:-:- f:D:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D- D+ D-|f:-:- f:-:- f:D:- f:-:-|-|Off|-
+order|throw|D- D- D- A+|f:-:- f:-:- f:-:- f:A:-|A-|Failed|OutputFailed!
+order|throw|D- D- D- A-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+order|throw|D- D- D- D+|f:-:- f:-:- f:-:- f:D:-|D-|Failed|OutputFailed!
+order|throw|D- D- D- D-|f:-:- f:-:- f:-:- f:-:-|-|Off|-
+# repeat|speed|steps (ticks:edge, T timer)|per step decision:winner:batch
+repeat|0|0:D+ 0:A+ 0:A- 3999999:T 4000000:T 12000005:T 12000006:D+ 20000000:T 20000001:D-|f:D:- f:A:D- s:D:A-D+ -:D:- -:D:D+ -:D:D+ s:D:- -:D:- f:-:-
+repeat|0|0:D+ 0:A+ 0:A- 2000000:D+ 8000000:T 8000001:D-|f:D:- f:A:D- s:D:A-D+ f:D:- -:D:- f:-:-
+repeat|0|0:A+ 0:D+ 0:D- 10000000:T 12000000:D+ 12000000:D- 16000000:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ f:D:A- s:A:D-A+ -:A:A+
+repeat|0|0:A+ 0:D+ 0:D- 4000000:T 4000000:A- 8000000:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ f:-:- -:-:-
+repeat|0|0:A+ 0:D+ 0:D- 4000000:T 7999999:T 8000000:T 30000000:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ -:A:- -:A:A+ -:A:A+
+repeat|15|0:D+ 0:A+ 0:A- 632652:T 632653:T 1897964:T 1897965:D+ 3163265:T 3163266:D-|f:D:- f:A:D- s:D:A-D+ -:D:- -:D:D+ -:D:D+ s:D:- -:D:- f:-:-
+repeat|15|0:D+ 0:A+ 0:A- 316326:D+ 1265306:T 1265307:D-|f:D:- f:A:D- s:D:A-D+ f:D:- -:D:- f:-:-
+repeat|15|0:A+ 0:D+ 0:D- 1581632:T 1897959:D+ 1897959:D- 2530612:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ f:D:A- s:A:D-A+ -:A:A+
+repeat|15|0:A+ 0:D+ 0:D- 632653:T 632653:A- 1265306:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ f:-:- -:-:-
+repeat|15|0:A+ 0:D+ 0:D- 632653:T 1265305:T 1265306:T 4744897:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ -:A:- -:A:A+ -:A:A+
+repeat|31|0:D+ 0:A+ 0:A- 333332:T 333333:T 1000004:T 1000005:D+ 1666665:T 1666666:D-|f:D:- f:A:D- s:D:A-D+ -:D:- -:D:D+ -:D:D+ s:D:- -:D:- f:-:-
+repeat|31|0:D+ 0:A+ 0:A- 166666:D+ 666666:T 666667:D-|f:D:- f:A:D- s:D:A-D+ f:D:- -:D:- f:-:-
+repeat|31|0:A+ 0:D+ 0:D- 833332:T 999999:D+ 999999:D- 1333332:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ f:D:A- s:A:D-A+ -:A:A+
+repeat|31|0:A+ 0:D+ 0:D- 333333:T 333333:A- 666666:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ f:-:- -:-:-
+repeat|31|0:A+ 0:D+ 0:D- 333333:T 666665:T 666666:T 2499997:T|f:A:- f:D:A- s:A:D-A+ -:A:A+ -:A:- -:A:A+ -:A:A+
+# marker|result|current boot|marker JSON
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-01-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-01-01T00:01:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-01-01T00:05:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-01-01T00:05:00.0000001Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":2,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":0,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":0,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":-5,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":" ","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":null,"ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDE"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEG"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":null}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000+00:00","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01 00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"1969-12-31T23:59:59.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":null,"HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-01-01T00:00:00Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|not a boot|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2025-12-31T23:59:59+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:00:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T08:05:00+08:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00Z","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00.1234567Z","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00.1234567-01:30","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-02-01T00:00:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-31T23:59:59.9999999+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2999-01-01T00:00:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"yesterday","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":null,"HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":"1234","HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234.0,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1e3,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":4294967296,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":true,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Extra":[1,{"x":null}],"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|discard|2026-02-01T00:00:00.0000000Z|{"Version":2,"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+marker|keep|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF","Version":2}
+marker|discard|2026-02-01T00:00:00.0000000Z| \n{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"} \n
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}x
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+marker|keep|2026-02-01T00:00:00.0000000Z|{}
+marker|keep|2026-02-01T00:00:00.0000000Z|null
+marker|error|2026-02-01T00:00:00.0000000Z|[]
+marker|error|2026-02-01T00:00:00.0000000Z|1
+marker|error|2026-02-01T00:00:00.0000000Z|
+marker|error|2026-02-01T00:00:00.0000000Z|{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",}
+marker|error|2026-02-01T00:00:00.0000000Z|/*c*/{"Version":1,"BootIdentity":"2026-01-01T00:00:00.0000000Z","HelperProcessId":1234,"HelperStartedAt":"2026-01-01T00:05:00+00:00","HelperVersion":"0.62.1.0","ExecutablePathHash":"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}
+# status|state|updatedAt|processId|failure chain|file
+status|Off|2026-12-18T07:08:09+00:00|0|-|{"version":1,"status":{"state":0,"updatedAt":"2026-12-18T07:08:09+00:00","processId":0,"driverModel":null,"experimentalDriver":false,"failure":null,"backend":"WindowsHook"}}
+status|Starting|2026-12-18T07:08:09.5+00:00|4321|-|{"version":1,"status":{"state":1,"updatedAt":"2026-12-18T07:08:09.5+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":null,"backend":"WindowsHook"}}
+status|WaitingForRelease|2026-12-18T07:08:09.1234567+00:00|4321|-|{"version":1,"status":{"state":2,"updatedAt":"2026-12-18T07:08:09.1234567+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":null,"backend":"WindowsHook"}}
+status|Paused|2026-12-18T07:08:09.1200000+00:00|4321|-|{"version":1,"status":{"state":4,"updatedAt":"2026-12-18T07:08:09.12+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":null,"backend":"WindowsHook"}}
+status|Armed|2026-12-18T07:08:09.0000001+00:00|4321|-|{"version":1,"status":{"state":6,"updatedAt":"2026-12-18T07:08:09.0000001+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":null,"backend":"WindowsHook"}}
+status|Active|2026-01-02T03:04:05.06+00:00|2147483647|-|{"version":1,"status":{"state":3,"updatedAt":"2026-01-02T03:04:05.06+00:00","processId":2147483647,"driverModel":null,"experimentalDriver":false,"failure":null,"backend":"WindowsHook"}}
+status|Failed|2026-12-18T07:08:09.25+00:00|4321|SnapTapWorker,WindowsHook,SendInput,OutputCountMismatch,1,-|{"version":1,"status":{"state":5,"updatedAt":"2026-12-18T07:08:09.25+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":{"component":"SnapTapWorker","operation":"WindowsHook","stage":"SendInput","reason":"OutputCountMismatch","mayHaveSubmitted":true,"exceptionType":null,"hResult":null,"nativeErrorCode":null,"cause":null,"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"backend":"WindowsHook"}}
+status|Failed|2026-12-18T07:08:09+00:00|4321|SnapTapWorker,WindowsHook,InputLoop,WindowsHookFailed,0,->SnapTapWorker,WindowsHook,HookSetup,NativeOperationFailed,0,5|{"version":1,"status":{"state":5,"updatedAt":"2026-12-18T07:08:09+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":{"component":"SnapTapWorker","operation":"WindowsHook","stage":"InputLoop","reason":"WindowsHookFailed","mayHaveSubmitted":false,"exceptionType":null,"hResult":null,"nativeErrorCode":null,"cause":{"component":"SnapTapWorker","operation":"WindowsHook","stage":"HookSetup","reason":"NativeOperationFailed","mayHaveSubmitted":false,"exceptionType":null,"hResult":null,"nativeErrorCode":5,"cause":null,"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"backend":"WindowsHook"}}
+status|Failed|2026-12-18T07:08:09+00:00|4321|SnapTapWorker,WindowsHook,InputLoop,UnhookFailed,1,->SnapTapWorker,WindowsHook,Unhook,UnhookFailed,0,1404|{"version":1,"status":{"state":5,"updatedAt":"2026-12-18T07:08:09+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":{"component":"SnapTapWorker","operation":"WindowsHook","stage":"InputLoop","reason":"UnhookFailed","mayHaveSubmitted":true,"exceptionType":null,"hResult":null,"nativeErrorCode":null,"cause":{"component":"SnapTapWorker","operation":"WindowsHook","stage":"Unhook","reason":"UnhookFailed","mayHaveSubmitted":false,"exceptionType":null,"hResult":null,"nativeErrorCode":1404,"cause":null,"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"backend":"WindowsHook"}}
+status|RecoveryRequired|2026-12-18T07:08:09+00:00|4321|SnapTapWorker,WindowsOwnershipJournal,OwnershipJournal,WindowsOwnershipRecoveryRequired,1,-|{"version":1,"status":{"state":8,"updatedAt":"2026-12-18T07:08:09+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":{"component":"SnapTapWorker","operation":"WindowsOwnershipJournal","stage":"OwnershipJournal","reason":"WindowsOwnershipRecoveryRequired","mayHaveSubmitted":true,"exceptionType":null,"hResult":null,"nativeErrorCode":null,"cause":null,"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"backend":"WindowsHook"}}
+status|UnsupportedModel|2026-12-18T07:08:09+00:00|4321|SnapTapWorker,WindowsHook,Admission,UnsupportedModel,0,-|{"version":1,"status":{"state":10,"updatedAt":"2026-12-18T07:08:09+00:00","processId":4321,"driverModel":null,"experimentalDriver":false,"failure":{"component":"SnapTapWorker","operation":"WindowsHook","stage":"Admission","reason":"UnsupportedModel","mayHaveSubmitted":false,"exceptionType":null,"hResult":null,"nativeErrorCode":null,"cause":null,"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"backend":"WindowsHook"}}
+status|Unavailable|2026-12-18T07:08:09+00:00|0|SnapTapCoordinator,StopChild,WaitForExit,StopTimedOut,0,-|{"version":1,"status":{"state":7,"updatedAt":"2026-12-18T07:08:09+00:00","processId":0,"driverModel":null,"experimentalDriver":false,"failure":{"component":"SnapTapCoordinator","operation":"StopChild","stage":"WaitForExit","reason":"StopTimedOut","mayHaveSubmitted":false,"exceptionType":null,"hResult":null,"nativeErrorCode":null,"cause":null,"processExitCode":null,"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false},"backend":"WindowsHook"}}

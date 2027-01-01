@@ -323,6 +323,18 @@ internal static class ThxBaseAudioPackage
         return path;
     }
 
+    // Internal so the native port's recorder can pin the source rule.
+    internal static Uri ValidateSource(string text)
+    {
+        var source = new Uri(text);
+        if (source.Scheme != Uri.UriSchemeHttps || source.Host != "catalog.s.download.windowsupdate.com"
+            || source.UserInfo.Length != 0 || source.Fragment.Length != 0 || !source.IsDefaultPort)
+        {
+            throw new InvalidDataException("Unreviewed base-audio source.");
+        }
+        return source;
+    }
+
     private static string SafePath(string root, string relative)
     {
         string fullRoot = Path.GetFullPath(root), path = Path.GetFullPath(Path.Combine(fullRoot, ValidateRelativePath(relative)));
@@ -548,13 +560,7 @@ internal static class ThxBaseAudioPackage
                 package.GetProperty("infName").GetString()!, package.GetProperty("catalogFile").GetString()!,
                 Array.AsReadOnly(package.GetProperty("members").EnumerateArray().Select(member =>
                     files.Single(file => string.Equals(file.Name, member.GetString(), StringComparison.OrdinalIgnoreCase))).ToArray()))).ToArray();
-            var source = new Uri(Text("source"));
-            if (source.Scheme != Uri.UriSchemeHttps || source.Host != "catalog.s.download.windowsupdate.com"
-                || source.UserInfo.Length != 0 || source.Fragment.Length != 0 || !source.IsDefaultPort)
-            {
-                throw new InvalidDataException("Unreviewed base-audio source.");
-            }
-
+            Uri source = ValidateSource(Text("source"));
             recipes.Add(property.Name, new(Text("family"), source, item.GetProperty("length").GetInt64(),
                 Text("sha256"), ValidateRelativePath(Text("rootInf")), item.GetProperty("cabinetFileCount").GetInt32(),
                 item.GetProperty("cabinetExpandedLength").GetInt64(), Array.AsReadOnly(files), Array.AsReadOnly(catalogs), Array.AsReadOnly(packages),

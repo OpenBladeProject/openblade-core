@@ -383,6 +383,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private bool startupStateKnown;
     private string startupStatusMessage = string.Empty;
     private TrayIconState trayIconState = TrayIconState.GenericError;
+    private PerformancePreset? trayIconPerformance;
     private int disposed;
     private long latestAcceptedRevision = -1;
     private long connectionGeneration;
@@ -764,6 +765,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             if (latestStatus?.ControlAccess == SessionControlAccess.NotInteractive)
             {
                 return TrayText.Get("Sign in to an interactive Windows session to change laptop settings.");
+            }
+            if (HasControlsOffMessage)
+            {
+                return ControlsOffMessage;
             }
             if (IsCheckingLaptopConnection(latestStatus))
             {
@@ -1185,7 +1190,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public string ActivePerformanceLabel => IsConnected
         ? HyperBoostActive
             ? TrayText.Get("HyperBoost")
-            : PerformancePresetPresentation.Label(SelectedPerformance, ActivePowerSource)
+            : PresentedPerformance is { } performance
+                ? PerformancePresetPresentation.Label(performance, ActivePowerSource)
+                : TrayText.Get("Unknown")
         : UnavailableLabel;
 
     public string ActiveFanModeLabel => IsConnected
@@ -1196,9 +1203,22 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             FanStopState.Stopped => TrayText.Get("Fans are stopped"),
             FanStopState.RecoveryRequired => TrayText.Get("Fan control needs recovery"),
             FanStopState.Automatic => TrayText.Format("{0} fans", FanModePresentation.Label(FanMode.Automatic)),
-            _ => TrayText.Format("{0} fans", FanModePresentation.Label(SelectedFanMode)),
+            _ => PresentedFanMode is { } fans
+                ? TrayText.Format("{0} fans", FanModePresentation.Label(fans))
+                : TrayText.Get("Unknown"),
         }
         : UnavailableLabel;
+
+    // The selections are what the controls edit, and they fall back to the
+    // saved settings. A laptop whose record offers no preset or no fan mode has
+    // no such control, so its state is the service's reading or unknown.
+    private PerformancePreset? PresentedPerformance => Capabilities.PerformancePresets.Count > 0
+        ? SelectedPerformance
+        : latestStatus?.ConfirmedState?.Performance;
+
+    private FanMode? PresentedFanMode => Capabilities.FanModes.Count > 0
+        ? SelectedFanMode
+        : latestStatus?.ConfirmedState?.Fans;
 
     public string ProfileStateLabel => !IsConnected
         ? TrayText.Get("Service unavailable")
@@ -1223,6 +1243,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public bool IsReadinessWarning => IsConnected
         && (IsFirmwareAdmissionBlocked
             || HasUnverifiedControllerAdvisory
+            || HasControlsOffMessage
             || latestStatus?.DeviceVerified == true
                 && !IsCheckingLaptopConnection(latestStatus)
                 && !CanControlHardware);
@@ -1231,6 +1252,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         || (!IsCheckingLaptopConnection(latestStatus)
             && latestStatus?.DeviceVerified != true
             && !IsFirmwareAdmissionBlocked
+            && !HasControlsOffMessage
             && !HasUnverifiedControllerAdvisory);
 
     public string PerformanceSourceLabel
@@ -1368,6 +1390,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 ControlAccess: SessionControlAccess.Active,
                 HyperBoostRestorePending: false,
             })
+        && !ControlsOffHidesStateCheck
         && !IsCheckCurrentStateOperationInProgress;
 
     public bool ShowHardwareControlStateCheck => HasHardwareControlUnavailableMessage
@@ -1376,6 +1399,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             ControlAccess: SessionControlAccess.Active,
             HyperBoostRestorePending: false,
         }
+        && !ControlsOffHidesStateCheck
         && (CanCheckCurrentState || IsCheckCurrentStateOperationInProgress);
 
     public bool HasPendingHyperBoostRestore
@@ -1410,6 +1434,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     public bool CanRecoverHyperBoostRestore => IsConnected
         && HasPendingHyperBoostRestore
+        && !HasControlsOffMessage
         && !HasUnconfirmedWrites
         && latestStatus is
         {
@@ -2234,7 +2259,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         ? TrayText.Get("Laptop not supported")
         : IsFirmwareAdmissionBlocked
         ? TrayText.Get("Incompatible firmware")
-        : HasUnverifiedControllerAdvisory
+        : HasControlsOffMessage || HasUnverifiedControllerAdvisory
         ? TrayText.Get("Controls unavailable")
         : TrayText.Get("Laptop not found");
 
@@ -2576,6 +2601,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             if (!IsConnected)
             {
                 return TrayText.Get("OpenBlade can’t connect to its service, so lighting controls are unavailable.");
+            }
+
+            if (HasControlsOffMessage)
+            {
+                return ControlsOffMessage;
             }
 
             if (latestStatus?.DeviceVerified != true)
@@ -3551,7 +3581,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         get
         {
             // A running performance or HyperBoost change is a transient state, not a reason to warn.
+            // Every place that shows this reason already shows why all controls are off.
             if (!IsHyperBoostVisible
+                || HasControlsOffMessage
                 || CanToggleHyperBoost
                 || IsHyperBoostOperationInProgress
                 || IsPerformanceOperationInProgress
@@ -5976,11 +6008,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             ?? GpuClockOffsetSettings.Default;
         GpuCoreClockOffsetMegahertz = presentedGpuOffsets.CoreMegahertz;
         GpuMemoryClockOffsetMegahertz = presentedGpuOffsets.MemoryMegahertz;
+        // A reading lasts seconds and nothing renews it while the tray is
+        // closed. The icon keeps the last one, not the saved preset.
+        trayIconPerformance = PresentedPerformance ?? trayIconPerformance;
         TrayIconState = TrayIconStateResolver.Resolve(
             isConnected: true,
             status.DeviceVerified,
             status.ActivePowerSource,
-            SelectedPerformance,
+            // HyperBoost has one icon, whatever the preset below it.
+            HyperBoostActive ? SelectedPerformance : trayIconPerformance,
             HyperBoostActive, externalPowerPresent: CanPresentUnclassifiedExternalPower(status));
         ApplyLiveReadings(status);
         PerformanceOverride = status.PerformanceOverride;
@@ -9961,6 +9997,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(IsServiceUnavailable), IsServiceUnavailable);
         NotifyComputed(nameof(ControlAccessStatus), ControlAccessStatus);
         NotifyComputed(nameof(CanRequestHardwareControl), CanRequestHardwareControl);
+        NotifyControlsOffPresentation();
         NotifyComputed(nameof(HardwareControlUnavailableMessage), HardwareControlUnavailableMessage);
         NotifyComputed(nameof(HasHardwareControlUnavailableMessage), HasHardwareControlUnavailableMessage);
         NotifyComputed(nameof(IsUnsupportedLaptop), IsUnsupportedLaptop);
@@ -10078,13 +10115,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 .Select(option => option.Kind),
             IsConnected,
             ActivePowerSource,
-            SelectedPerformance,
+            PresentedPerformance ?? SelectedPerformance,
             BatteryPowerFlowLabel,
             LiveReadings?.CpuTemperatureCelsius,
             LiveReadings?.GpuTemperatureCelsius,
             LiveReadings?.Fan1Rpm,
             LiveReadings?.Fan2Rpm,
-            HyperBoostActive ? TrayText.Get("HyperBoost") : null);
+            HyperBoostActive ? TrayText.Get("HyperBoost")
+                : PresentedPerformance is null ? TrayText.Get("Unknown") : null);
 
     private void NotifyTrayHoverLabel()
     {

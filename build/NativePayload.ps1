@@ -240,6 +240,99 @@ function Update-OpenBladeNativePayloadHash {
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 }
 
+# Shared by every release build of native code: the codec DLL below and the
+# native role images (NativeRoles.ps1).
+function Get-OpenBladeProcessEnvironment {
+    $saved = @{}
+    foreach ($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()) { $saved[$entry.Key] = $entry.Value }
+    return $saved
+}
+
+function Restore-OpenBladeProcessEnvironment {
+    param([Parameter(Mandatory)][hashtable]$Saved)
+
+    foreach ($key in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
+        if (-not $Saved.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
+    }
+    foreach ($key in $Saved.Keys) { [Environment]::SetEnvironmentVariable($key, $Saved[$key], 'Process') }
+}
+
+function Get-OpenBladeCargoHome {
+    if ($env:CARGO_HOME) { return $env:CARGO_HOME }
+    return Join-Path $env:USERPROFILE '.cargo'
+}
+
+function Assert-OpenBladeCargoConfigurationAbsent {
+    param([Parameter(Mandatory)][string]$Directory)
+
+    # Cargo config/wrappers can change source replacement and native tools.
+    # Release provenance admits only the checked-in recipe and pinned tools.
+    $configDirectory = [IO.DirectoryInfo]$Directory
+    while ($null -ne $configDirectory) {
+        foreach ($configName in @('.cargo/config', '.cargo/config.toml')) {
+            if (Test-Path -LiteralPath (Join-Path $configDirectory.FullName $configName)) { throw 'External Cargo configuration is not admitted for release packaging.' }
+        }
+        $configDirectory = $configDirectory.Parent
+    }
+    $cargoHomePath = Get-OpenBladeCargoHome
+    foreach ($configName in @('config', 'config.toml')) {
+        if (Test-Path -LiteralPath (Join-Path $cargoHomePath $configName)) { throw 'External Cargo configuration is not admitted for release packaging.' }
+    }
+}
+
+function Enter-OpenBladeNativeToolchain {
+    param([Parameter(Mandatory)][string]$Repository)
+
+    # Changes the process environment: the caller saves it first and restores it.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'MSVC Build Tools with Windows SDK are required.' }
+    $devcmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
+    $environment = & $env:ComSpec /d /c "call `"$devcmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw 'MSVC environment initialization failed.' }
+    foreach ($line in $environment) {
+        if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+    }
+    $pin = [regex]::Match((Get-Content (Join-Path $Repository 'rust/rust-toolchain.toml') -Raw), '(?m)^channel = "([0-9.]+)"$').Groups[1].Value
+    $compiler = & rustc "+$pin" -vV
+    if ($LASTEXITCODE -ne 0 -or $compiler[0] -notlike "rustc $pin *") { throw 'Pinned Rust compiler is unavailable.' }
+    $linker = (Get-Command link.exe -ErrorAction Stop).Source
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $linker
+    $env:RUSTC = $null
+    $env:RUSTC_WRAPPER = $null
+    $env:RUSTC_WORKSPACE_WRAPPER = $null
+    $env:CARGO_BUILD_RUSTC = $null
+    $env:CARGO_BUILD_RUSTC_WRAPPER = $null
+    $env:CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER = $null
+    foreach ($key in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
+        if ($key -like 'CARGO_PROFILE_*') { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
+    }
+    $env:CARGO_PROFILE_RELEASE_PANIC = 'unwind'
+    $linkerHash = (Get-FileHash -LiteralPath $linker -Algorithm SHA256).Hash.ToLowerInvariant()
+    return [pscustomobject]@{
+        Pin = $pin
+        Compiler = @($compiler)
+        LinkerVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($linker).FileVersion
+        LinkerSha256 = $linkerHash
+        MsvcVersion = $env:VCToolsVersion.TrimEnd('\')
+        WindowsSdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
+    }
+}
+
+function Get-OpenBladeRustLibraryNotice {
+    param([Parameter(Mandatory)][string]$Pin)
+
+    $notice = ''
+    $sysroot = & rustc "+$pin" --print sysroot
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot locate pinned Rust license notices.' }
+    $rustNotices = Join-Path $sysroot 'share/doc/rust'
+    $notice += "`n`n--- Rust standard library copyright ---`n" + [IO.File]::ReadAllText((Join-Path $rustNotices 'COPYRIGHT-library.html'))
+    foreach ($license in @(Get-ChildItem -LiteralPath (Join-Path $rustNotices 'licenses') -Filter '*.txt' | Sort-Object Name)) {
+        $notice += "`n`n--- Rust $($license.Name) ---`n" + [IO.File]::ReadAllText($license.FullName)
+    }
+    return $notice
+}
+
 function Build-OpenBladeNativePayload {
     param(
         [Parameter(Mandatory)][string]$Repository,
@@ -258,8 +351,7 @@ function Build-OpenBladeNativePayload {
     New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 
     # Restore the entire process environment, including VsDevCmd's changes.
-    $savedEnvironment = @{}
-    foreach ($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()) { $savedEnvironment[$entry.Key] = $entry.Value }
+    $savedEnvironment = Get-OpenBladeProcessEnvironment
     # Keep the shared Cargo output bound to this build through copy and admission.
     $cargoCache = Get-OpenBladeSharedCargoCache -Repository $Repository
     $cacheMutex = [Threading.Mutex]::new($false, $cargoCache.MutexName)
@@ -269,44 +361,8 @@ function Build-OpenBladeNativePayload {
         try { $cacheMutexHeld = $cacheMutex.WaitOne([TimeSpan]::FromMinutes(10)) }
         catch [Threading.AbandonedMutexException] { $cacheMutexHeld = $true }
         if (-not $cacheMutexHeld) { throw 'Shared native build cache is busy.' }
-        # Cargo config/wrappers can change source replacement and native tools.
-        # Release provenance admits only the checked-in recipe and pinned tools.
-        $configDirectory = [IO.DirectoryInfo](Get-Location).Path
-        while ($null -ne $configDirectory) {
-            foreach ($configName in @('.cargo/config', '.cargo/config.toml')) {
-                if (Test-Path -LiteralPath (Join-Path $configDirectory.FullName $configName)) { throw 'External Cargo configuration is not admitted for release packaging.' }
-            }
-            $configDirectory = $configDirectory.Parent
-        }
-        $cargoHomePath = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
-        foreach ($configName in @('config', 'config.toml')) {
-            if (Test-Path -LiteralPath (Join-Path $cargoHomePath $configName)) { throw 'External Cargo configuration is not admitted for release packaging.' }
-        }
-        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-        $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'MSVC Build Tools with Windows SDK are required.' }
-        $devcmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
-        $environment = & $env:ComSpec /d /c "call `"$devcmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set"
-        if ($LASTEXITCODE -ne 0) { throw 'MSVC environment initialization failed.' }
-        foreach ($line in $environment) {
-            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
-        }
-        $pin = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel = "([0-9.]+)"$').Groups[1].Value
-        $compiler = & rustc "+$pin" -vV
-        if ($LASTEXITCODE -ne 0 -or $compiler[0] -notlike "rustc $pin *") { throw 'Pinned Rust compiler is unavailable.' }
-        $linker = (Get-Command link.exe -ErrorAction Stop).Source
-        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $linker
-        $env:RUSTC = $null
-        $env:RUSTC_WRAPPER = $null
-        $env:RUSTC_WORKSPACE_WRAPPER = $null
-        $env:CARGO_BUILD_RUSTC = $null
-        $env:CARGO_BUILD_RUSTC_WRAPPER = $null
-        $env:CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER = $null
-        foreach ($key in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
-            if ($key -like 'CARGO_PROFILE_*') { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
-        }
-        $env:CARGO_PROFILE_RELEASE_PANIC = 'unwind'
-        $linkerHash = (Get-FileHash -LiteralPath $linker -Algorithm SHA256).Hash.ToLowerInvariant()
+        Assert-OpenBladeCargoConfigurationAbsent -Directory (Get-Location).Path
+        $toolchain = Enter-OpenBladeNativeToolchain -Repository $Repository
         $resourceCompiler = (Get-Command rc.exe -ErrorAction Stop).Source
         $nativeBuild = Join-Path $outputPath 'build'
         New-Item -ItemType Directory -Path $nativeBuild -Force | Out-Null
@@ -353,7 +409,7 @@ END
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
         $env:RUSTFLAGS = $null
         $env:CARGO_INCREMENTAL = '0'
-        & cargo "+$pin" rustc --frozen --release -p openblade-ffi --lib --target x86_64-pc-windows-msvc -- $resourceFingerprintFlag -C "link-arg=$resourceObject"
+        & cargo "+$($toolchain.Pin)" rustc --frozen --release -p openblade-ffi --lib --target x86_64-pc-windows-msvc -- $resourceFingerprintFlag -C "link-arg=$resourceObject"
         if ($LASTEXITCODE -ne 0) { throw 'Native release build failed.' }
         $library = Join-Path $outputPath $script:OpenBladeNativeFileName
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/openblade_ffi.dll') -Destination $library
@@ -365,13 +421,7 @@ The complete corresponding source and build instructions are in that revision.
 Production crates use only local OpenBlade dependencies and the Rust standard library.
 Rust standard library: MIT OR Apache-2.0; notices follow (from the pinned toolchain).
 "@
-        $sysroot = & rustc "+$pin" --print sysroot
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot locate pinned Rust license notices.' }
-        $rustNotices = Join-Path $sysroot 'share/doc/rust'
-        $notice += "`n`n--- Rust standard library copyright ---`n" + [IO.File]::ReadAllText((Join-Path $rustNotices 'COPYRIGHT-library.html'))
-        foreach ($license in @(Get-ChildItem -LiteralPath (Join-Path $rustNotices 'licenses') -Filter '*.txt' | Sort-Object Name)) {
-            $notice += "`n`n--- Rust $($license.Name) ---`n" + [IO.File]::ReadAllText($license.FullName)
-        }
+        $notice += Get-OpenBladeRustLibraryNotice -Pin $toolchain.Pin
         $notice += "`n`n--- OpenBlade GPL-3.0-or-later ---`n" + [IO.File]::ReadAllText((Join-Path $Repository 'LICENSE'))
         [IO.File]::WriteAllText((Join-Path $outputPath 'OpenBlade.Native.NOTICE.txt'), $notice, [Text.UTF8Encoding]::new($false))
         $after = @(Get-OpenBladeNativeInputs -Repository $Repository)
@@ -381,9 +431,9 @@ Rust standard library: MIT OR Apache-2.0; notices follow (from the pinned toolch
         $manifest = [ordered]@{
             schemaVersion = 1; abiVersion = '0x00010000'; fileName = $script:OpenBladeNativeFileName
             target = 'x86_64-pc-windows-msvc'; productVersion = $BuildIdentity.Version; fileVersion = $BuildIdentity.FileVersion
-            sourceRevision = $head; compiler = @($compiler); linkerVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($linker).FileVersion
-            linkerSha256 = $linkerHash; resourceCompilerSha256 = (Get-FileHash $resourceCompiler -Algorithm SHA256).Hash.ToLowerInvariant()
-            msvcVersion = $env:VCToolsVersion.TrimEnd('\'); windowsSdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
+            sourceRevision = $head; compiler = $toolchain.Compiler; linkerVersion = $toolchain.LinkerVersion
+            linkerSha256 = $toolchain.LinkerSha256; resourceCompilerSha256 = (Get-FileHash $resourceCompiler -Algorithm SHA256).Hash.ToLowerInvariant()
+            msvcVersion = $toolchain.MsvcVersion; windowsSdkVersion = $toolchain.WindowsSdkVersion
             staticCrt = $true; panic = 'unwind'
             # Record reproducible arguments without a developer's absolute paths.
             flags = @('-C target-feature=+crt-static', '-C link-arg=/Brepro', '--remap-path-prefix=<repository>=/openblade', '-C link-arg=<generated-version-resource>', $fingerprintFlag, $resourceFingerprintFlag)
@@ -401,9 +451,6 @@ Rust standard library: MIT OR Apache-2.0; notices follow (from the pinned toolch
         if ($cacheMutexHeld) { $cacheMutex.ReleaseMutex() }
         $cacheMutex.Dispose()
         Pop-Location
-        foreach ($key in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
-            if (-not $savedEnvironment.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
-        }
-        foreach ($key in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $savedEnvironment[$key], 'Process') }
+        Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment
     }
 }

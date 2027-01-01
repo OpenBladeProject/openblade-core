@@ -9,10 +9,16 @@ internal sealed class ThxAudioInstallLauncher
 {
     internal const string Argument = "--request-thx-audio-provisioning";
     private readonly Func<ProcessStartInfo, CancellationToken, Task<int>> runAsync;
+    private readonly Func<ActiveSessionAgent>? resolveAgent;
 
-    internal ThxAudioInstallLauncher() : this(RunProcessAsync) { }
-    internal ThxAudioInstallLauncher(Func<ProcessStartInfo, CancellationToken, Task<int>> runAsync) =>
+    internal ThxAudioInstallLauncher() : this(RunProcessAsync, ActiveSessionAgent.Resolve) { }
+    internal ThxAudioInstallLauncher(
+        Func<ProcessStartInfo, CancellationToken, Task<int>> runAsync,
+        Func<ActiveSessionAgent>? resolveAgent = null)
+    {
         this.runAsync = runAsync ?? throw new ArgumentNullException(nameof(runAsync));
+        this.resolveAgent = resolveAgent;
+    }
 
     // Presentation only. The elevated helper independently repeats exact host,
     // USB, codec, controller, power and installation-state admission.
@@ -83,6 +89,10 @@ internal sealed class ThxAudioInstallLauncher
         bool started = false;
         try
         {
+            // The managed Session Agent stays the setup host for either backend
+            // (docs/windows-native-agent-thx-audio.md), but it does not start while
+            // the installed backend is unverified or changing.
+            resolveAgent?.Invoke().Dispose();
             ProcessStartInfo start = CreateStartInfo();
             started = true;
             int exitCode = await runAsync(start, cancellationToken).ConfigureAwait(false);
@@ -97,7 +107,8 @@ internal sealed class ThxAudioInstallLauncher
         {
             return started ? ThxAudioProvisioningResult.RecoveryRequired : ThxAudioProvisioningResult.Canceled;
         }
-        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException
+            or SessionAgentUnavailableException)
         {
             DiagnosticTrace.TraceException(
                 nameof(ThxAudioInstallLauncher),

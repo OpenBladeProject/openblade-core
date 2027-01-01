@@ -224,6 +224,7 @@ function Assert-ServicePublishPayload {
         'PawnIO-NOTICE.txt',
         'licenses\LibreHardwareMonitor-source.zip',
         'OpenBlade.Platform.dll',
+        'OpenBlade.NativePackages.dll',
         'OpenBlade.FanStop.Core.dll',
         'OpenBlade.FanStop.Guardian.exe',
         'OpenBlade.FanStop.Guardian.dll',
@@ -403,7 +404,7 @@ function Assert-FrameworkDependentProductPayload {
     param([Parameter(Mandatory)][string]$Payload)
 
     [xml]$properties = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Directory.Build.props')
-    $minimumVersion = [string]$properties.Project.PropertyGroup.OpenBladeMinimumDotNetRuntimeVersion
+    $minimumVersion = [string]$properties.SelectSingleNode('/Project/PropertyGroup/OpenBladeMinimumDotNetRuntimeVersion').InnerText
     foreach ($application in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian', 'OpenBlade.CpuTemperature', 'OpenBlade.SessionAgent', 'OpenBlade.Tray')) {
         $configurationPath = Join-Path $Payload ($application + '.runtimeconfig.json')
         $configuration = Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
@@ -482,6 +483,7 @@ function Assert-ProductionBundleFootprint {
     $forbiddenFileNames = @(
         'appsettings.Development.json',
         'openblade-discovery.exe',
+        'openblade-rust-session-agent.exe',
         'openblade-status-cli.exe',
         'DirectML.dll',
         'onnxruntime.dll',

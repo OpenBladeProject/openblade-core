@@ -25,17 +25,27 @@ internal static class WindowsThxBaseAudioAdmission
     private static readonly Guid DriverFormat = new("a8b865dd-2e3d-4094-ad97-e593a70c75d6");
     private static readonly Guid NodeFormat = new("4340a6c5-93fa-4706-972c-7b648008a5a7");
 
-    internal static ThxBaseAudioAdmissionSnapshot Capture(ThxAudioCompatibilityProfile profile)
+    internal static ThxBaseAudioAdmissionSnapshot Capture(ThxAudioCompatibilityProfile profile) =>
+        Capture(profile, WindowsThxAudioAdmissionSource.GetExactHostProfile, ReadInventory,
+            VerifyPinnedPackage, VerifyInbox);
+
+    // The Windows reads are parameters so the native port's recorder can drive
+    // this exact composition offline.
+    internal static ThxBaseAudioAdmissionSnapshot Capture(ThxAudioCompatibilityProfile profile,
+        Func<ThxAudioCompatibilityProfile?> exactHostProfile,
+        Func<ThxAudioCompatibilityProfile, IReadOnlyList<ThxBaseAudioNode>> readInventory,
+        Func<ThxBaseAudioNode, ThxBaseAudioRecipe, string> verifyPinned,
+        Func<string, string, string, string> verifyInbox)
     {
         try
         {
-            ThxAudioCompatibilityProfile? host = WindowsThxAudioAdmissionSource.GetExactHostProfile();
+            ThxAudioCompatibilityProfile? host = exactHostProfile();
             if (host is null || !Eq(host.ModelNumber, profile.ModelNumber))
             {
                 return new(false, false, false, string.Empty, "Exact host identity was not confirmed.");
             }
 
-            return Evaluate(profile, ReadInventory(profile), VerifyPinnedPackage, VerifyInbox);
+            return Evaluate(profile, readInventory(profile), verifyPinned, verifyInbox);
         }
         catch (Exception exception) when (exception is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException
             or CryptographicException or InvalidOperationException or ArgumentException)

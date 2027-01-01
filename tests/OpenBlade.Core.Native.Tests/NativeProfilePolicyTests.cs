@@ -110,6 +110,7 @@ public sealed unsafe class NativeProfilePolicyTests
             // No validation is moved into this pure projection; this deliberately
             // opaque sentinel also proves that reconstruction retains this object.
             ThxAudio = new(false, null!, null!, []),
+            CoolingPad = new() { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 },
         };
         ApplicationPowerProfileOverride value = new()
         {
@@ -121,6 +122,7 @@ public sealed unsafe class NativeProfilePolicyTests
             GpuClockTuning = overrideOpaqueFields ? new(false, new(125, 250)) : null,
             Lighting = overrideOpaqueFields ? new(LightingEffect.Static, new(98, 76, 54), 23) : null,
             GamingModeKeyPolicy = overrideOpaqueFields ? new(false, true) : null,
+            CoolingPad = overrideOpaqueFields ? new() { FanMode = CoolingPadFanMode.Off } : null,
         };
         NativeProfileResult result = policy.Apply(baseline, value);
         Assert.True(result.IsSuccess, result.Error?.ToString());
@@ -129,6 +131,7 @@ public sealed unsafe class NativeProfilePolicyTests
         Assert.Same(value.CustomPerformance ?? baseline.CustomPerformance, actual.CustomPerformance);
         Assert.Same(value.GpuClockTuning ?? baseline.GpuClockTuning, actual.GpuClockTuning);
         Assert.Same(value.Lighting ?? baseline.Lighting, actual.Lighting);
+        Assert.Same(value.CoolingPad ?? baseline.CoolingPad, actual.CoolingPad);
         Assert.Same(value.GamingModeKeyPolicy ?? baseline.LaptopBehavior.GamingModeKeyPolicy, actual.LaptopBehavior!.GamingModeKeyPolicy);
         Assert.Same(overrideOpaqueFields ? overrideCurve : baselineCurve, actual.FanControl!.ManualCurve);
         Assert.Same(value.FanControl ?? baseline.FanControl, actual.FanControl);

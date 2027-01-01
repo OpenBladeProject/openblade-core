@@ -1,0 +1,17 @@
+<Project>
+  <!-- A distinct restore graph identity is required as well as distinct outputs:
+       NuGet does not restore ProjectReference.AdditionalProperties variants. -->
+  <PropertyGroup>
+    <OpenBladeAlgorithmTestImport>true</OpenBladeAlgorithmTestImport>
+    <OpenBladeNativePackageTests>true</OpenBladeNativePackageTests>
+    <AssemblyName>OpenBlade.NativePackages</AssemblyName>
+    <PackageId>OpenBlade.NativePackages.AlgorithmTests</PackageId>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <Import Project="../../src/OpenBlade.NativePackages/OpenBlade.NativePackages.csproj" />
+  <ItemGroup>
+    <Compile Include="../../src/OpenBlade.NativePackages/*.cs" />
+    <ProjectReference Include="../OpenBlade.NativeCustody.AlgorithmTests/OpenBlade.NativeCustody.AlgorithmTests.csproj" />
+  </ItemGroup>
+</Project>

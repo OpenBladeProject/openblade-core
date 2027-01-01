@@ -1173,19 +1173,28 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
-    public void TrayStartsOnlyItsExactSiblingSessionAgent()
+    public void TrayStartsOnlyTheInstalledBackendsSessionAgent()
     {
         string app = ReadRepositoryFile("src", "OpenBlade.Tray", "App.xaml.cs");
         string launcher = ReadRepositoryFile(
             "src",
             "OpenBlade.Tray",
             "SessionAgentLauncher.cs");
+        string agent = ReadRepositoryFile(
+            "src",
+            "OpenBlade.Tray",
+            "ActiveSessionAgent.cs");
 
-        Assert.Contains("SessionAgentLauncher.TryStartSibling()", app, StringComparison.Ordinal);
-        Assert.Contains("AppContext.BaseDirectory", launcher, StringComparison.Ordinal);
-        Assert.Contains("OpenBlade.SessionAgent.exe", launcher, StringComparison.Ordinal);
+        Assert.Contains("SessionAgentLauncher.TryStart()", app, StringComparison.Ordinal);
+        Assert.Contains("TryStart(ActiveSessionAgent.Resolve, Process.Start)", launcher, StringComparison.Ordinal);
         Assert.Contains("UseShellExecute = false", launcher, StringComparison.Ordinal);
+        // SessionAgentLauncherTests drives the overload this passes them to.
+        Assert.Contains(
+            "AppContext.BaseDirectory, WindowsNativeEpochFiles.ProductRoot, WindowsRegistryReader.ReadLocalMachineString);",
+            agent,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("Environment.GetEnvironmentVariable", launcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("Environment.GetEnvironmentVariable", agent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1486,7 +1495,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("StartOpenBladeButtonLabel.Opacity", window, StringComparison.Ordinal);
         Assert.Contains("MainWindow_Start_Starting", window, StringComparison.Ordinal);
         Assert.Contains("MainWindow_Start_Button", window, StringComparison.Ordinal);
-        Assert.Contains("SessionAgentLauncher.TryStopSibling()", app, StringComparison.Ordinal);
+        Assert.Contains("SessionAgentLauncher.TryStop()", app, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2090,6 +2099,7 @@ public sealed class WinUiShellContractTests
     public void ProductionPublishUsesSharedDotNetForInstalledAppsAndSelfContainedTools()
     {
         string publish = ReadRepositoryFile("build", "Publish.ps1");
+        string managedBuild = ReadRepositoryFile("build", "ManagedBuild.ps1");
         string validation = ReadRepositoryFile("build", "PublishPayloadValidation.ps1");
         string serviceProject = ReadRepositoryFile("src", "OpenBlade.Service", "OpenBlade.Service.csproj");
         string sessionAgentProject = ReadRepositoryFile(
@@ -2101,27 +2111,26 @@ public sealed class WinUiShellContractTests
         string buildProperties = ReadRepositoryFile("Directory.Build.props");
 
         Assert.Contains(
-            "$installedPublishArguments = @('--self-contained', 'false')",
+            "$installedPublishArguments = @('--self-contained', 'false', $localDevOff)",
             publish,
             StringComparison.Ordinal);
-        Assert.Contains("'--property:PublishTrimmed=false'", publish, StringComparison.Ordinal);
-        Assert.Contains("'--property:DebugType=None'", publish, StringComparison.Ordinal);
-        Assert.Contains("'--property:DebugSymbols=false'", publish, StringComparison.Ordinal);
+        Assert.Contains("'--property:PublishTrimmed=false'", managedBuild, StringComparison.Ordinal);
+        Assert.Contains("'--property:DebugType=None'", managedBuild, StringComparison.Ordinal);
+        Assert.Contains("'--property:DebugSymbols=false'", managedBuild, StringComparison.Ordinal);
         Assert.Contains(
             "'--property:SatelliteResourceLanguages=en-US%3Bzh-CN%3Bru-RU'",
-            publish,
+            managedBuild,
             StringComparison.Ordinal);
-        Assert.Contains("'--property:PublishSingleFile=true'", publish, StringComparison.Ordinal);
-        Assert.Contains("'--property:EnableCompressionInSingleFile=true'", publish, StringComparison.Ordinal);
+        Assert.Contains("'--property:PublishSingleFile=true'", managedBuild, StringComparison.Ordinal);
+        Assert.Contains("'--property:EnableCompressionInSingleFile=true'", managedBuild, StringComparison.Ordinal);
         string normalizedPublish = publish.Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("$payload ($installedPublishArguments + $serviceValidationArguments)", normalizedPublish);
         Assert.Contains("$payload $installedPublishArguments", normalizedPublish);
         Assert.Contains(
-            "$stagingDeveloperTools ($productionPublishArguments + @('--self-contained', 'true'))",
+            "$stagingDeveloperTools @('--self-contained', 'true', $localDevOff)",
             normalizedPublish);
-        Assert.Contains(
-            "$stagingBundle ($productionPublishArguments + $setupPublishArguments + @('--self-contained', 'true'))",
-            normalizedPublish);
+        Assert.Contains("$setupPublishArguments = Get-OpenBladeSetupArguments", normalizedPublish);
+        Assert.Contains("$stagingBundle $setupPublishArguments", normalizedPublish);
         Assert.Contains("<SelfContained>false</SelfContained>", serviceProject);
         Assert.Contains("<SelfContained>false</SelfContained>", sessionAgentProject);
         Assert.Contains("<SelfContained>false</SelfContained>", trayProject);
@@ -2883,7 +2892,7 @@ public sealed class WinUiShellContractTests
             compactApp,
             StringComparison.Ordinal);
         Assert.Contains(
-            "WindowsServiceStateConfirmation.WaitForStoppedAsync,()=>_=SessionAgentLauncher.TryStopSibling(),ExitTrayAsync);",
+            "WindowsServiceStateConfirmation.WaitForStoppedAsync,StopSessionAgent,ExitTrayAsync);",
             compactApp,
             StringComparison.Ordinal);
     }

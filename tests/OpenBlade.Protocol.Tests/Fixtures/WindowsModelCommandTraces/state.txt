@@ -1,0 +1,2038 @@
+openblade-model-command-traces 1
+area state
+
+case full performance mode0
+for 029F 029D = ok Balanced/Automatic @01 #6668506fff
+  G 0D/82 00010000 > 00010000
+  G 0D/82 00020000 > 00020000
+for 02C5 02B7 02B8 02C7 = ok Balanced/Automatic @02 #a396ffefdd
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Automatic @01 #a396ffefdd
+for 02A0 = ok Balanced/Automatic @02 #6668506fff
+
+case full performance mode0 manual
+for 029F 029D = ok Balanced/Fixed @01 #2924e9d864
+  G 0D/82 00010000 > 00010001
+  G 0D/82 00020000 > 00020001
+for 02C5 02B7 02B8 02C7 = ok Balanced/Fixed @02 #73607530b6
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Fixed @01 #73607530b6
+for 02A0 = ok Balanced/Fixed @02 #2924e9d864
+
+case full performance mode1
+for 029F 029D = protocol-failed PayloadValidator @01 #f74ec0df65
+  G 0D/82 00010000 > 00010100
+  G 0D/82 00020000 > 00020100
+for 02C5 = protocol-failed PayloadValidator @02 #4aaa9c6a30
+  G 0D/82 01010000 > 01010100
+  G 0D/82 01020000 > 01020100
+for 0255 = ok Performance/Automatic @01 #4aaa9c6a30
+for 02A0 = protocol-failed PayloadValidator @02 #f74ec0df65
+for 02B6 02E1 = ok Turbo/Automatic @01 #4aaa9c6a30
+for 02B7 02B8 02C7 = ok Turbo/Automatic @02 #4aaa9c6a30
+for 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #4aaa9c6a30
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = ok Gaming/Automatic @01 #4aaa9c6a30
+
+case full performance mode1 manual
+for 029F 029D = protocol-failed PayloadValidator @01 #37ae34e6a1
+  G 0D/82 00010000 > 00010101
+  G 0D/82 00020000 > 00020101
+for 02C5 = protocol-failed PayloadValidator @02 #61f0d5cdda
+  G 0D/82 01010000 > 01010101
+  G 0D/82 01020000 > 01020101
+for 0255 = ok Performance/Fixed @01 #61f0d5cdda
+for 02A0 = protocol-failed PayloadValidator @02 #37ae34e6a1
+for 02B6 02E1 = ok Turbo/Fixed @01 #61f0d5cdda
+for 02B7 02B8 02C7 = ok Turbo/Fixed @02 #61f0d5cdda
+for 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #61f0d5cdda
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = ok Gaming/Fixed @01 #61f0d5cdda
+
+case full performance mode2
+for 029F = ok Performance/Automatic @01 #dc2e30705c
+  G 0D/82 00010000 > 00010200
+  G 0D/82 00020000 > 00020200
+for 029D = protocol-failed PayloadValidator @01 #dc2e30705c
+for 02C5 02C7 = ok MaximumPower/Automatic @02 #33e45ff2e6
+  G 0D/82 01010000 > 01010200
+  G 0D/82 01020000 > 01020200
+for 0255 0268 026F 0246 027A 023A = ok Creator/Automatic @01 #33e45ff2e6
+for 02A0 = ok Performance/Automatic @02 #dc2e30705c
+for 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #33e45ff2e6
+for 02B7 02B8 = protocol-failed PayloadValidator @02 #33e45ff2e6
+for 02E1 = ok MaximumPower/Automatic @01 #33e45ff2e6
+
+case full performance mode2 manual
+for 029F = ok Performance/Fixed @01 #db101d5802
+  G 0D/82 00010000 > 00010201
+  G 0D/82 00020000 > 00020201
+for 029D = protocol-failed PayloadValidator @01 #db101d5802
+for 02C5 02C7 = ok MaximumPower/Fixed @02 #38e0ebda7b
+  G 0D/82 01010000 > 01010201
+  G 0D/82 01020000 > 01020201
+for 0255 0268 026F 0246 027A 023A = ok Creator/Fixed @01 #38e0ebda7b
+for 02A0 = ok Performance/Fixed @02 #db101d5802
+for 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #38e0ebda7b
+for 02B7 02B8 = protocol-failed PayloadValidator @02 #38e0ebda7b
+for 02E1 = ok MaximumPower/Fixed @01 #38e0ebda7b
+
+case full performance mode3
+for 029F 029D = ok BatterySaver/Automatic @01 #82a6730fb7
+  G 0D/82 00010000 > 00010300
+  G 0D/82 00020000 > 00020300
+for 02C5 02B7 02B8 02C7 = ok BatterySaver/Automatic @02 #5da686c5db
+  G 0D/82 01010000 > 01010300
+  G 0D/82 01020000 > 01020300
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatterySaver/Automatic @01 #5da686c5db
+for 02A0 = ok BatterySaver/Automatic @02 #82a6730fb7
+
+case full performance mode3 manual
+for 029F 029D = ok BatterySaver/Fixed @01 #39b32cd6b4
+  G 0D/82 00010000 > 00010301
+  G 0D/82 00020000 > 00020301
+for 02C5 02B7 02B8 02C7 = ok BatterySaver/Fixed @02 #d9e18e912d
+  G 0D/82 01010000 > 01010301
+  G 0D/82 01020000 > 01020301
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatterySaver/Fixed @01 #d9e18e912d
+for 02A0 = ok BatterySaver/Fixed @02 #39b32cd6b4
+
+case full performance mode4
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #bf822b284c
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #3658120775
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #835916d8c6
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #835916d8c6
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+
+case full performance mode4 manual
+for 029F 029D = ok Custom/Fixed cpu=Medium gpu=Medium @01 #e1070849b6
+  G 0D/82 00010000 > 00010401
+  G 0D/82 00020000 > 00020401
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Fixed cpu=Medium gpu=Medium @02 #434f879a7e
+  G 0D/82 01010000 > 01010401
+  G 0D/82 01020000 > 01020401
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Fixed cpu=Medium gpu=Medium @01 #434f879a7e
+for 02A0 = ok Custom/Fixed cpu=Medium gpu=Medium @02 #125cc75815
+  G 0D/82 00010000 > 00010401
+  G 0D/82 00020000 > 00020401
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Fixed cpu=Medium gpu=Medium @01 #24465e3675
+  G 0D/82 01010000 > 01010401
+  G 0D/82 01020000 > 01020401
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Fixed cpu=Medium gpu=Medium @02 #24465e3675
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #0c45f75b8e
+  G 0D/82 01010000 > 01010401
+  G 0D/82 01020000 > 01020401
+
+case full performance mode5
+for 029F 029D = ok Silent/Automatic @01 #a697e2c0d6
+  G 0D/82 00010000 > 00010500
+  G 0D/82 00020000 > 00020500
+for 02C5 02B7 02B8 02C7 = ok Silent/Automatic @02 #3f08ca87dd
+  G 0D/82 01010000 > 01010500
+  G 0D/82 01020000 > 01020500
+for 0255 02B6 028C 028A 028B 029E 02E1 = ok Silent/Automatic @01 #3f08ca87dd
+for 02A0 = ok Silent/Automatic @02 #a697e2c0d6
+for 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #3f08ca87dd
+
+case full performance mode5 manual
+for 029F 029D = ok Silent/Fixed @01 #057516391e
+  G 0D/82 00010000 > 00010501
+  G 0D/82 00020000 > 00020501
+for 02C5 02B7 02B8 02C7 = ok Silent/Fixed @02 #5a8e3ec08f
+  G 0D/82 01010000 > 01010501
+  G 0D/82 01020000 > 01020501
+for 0255 02B6 028C 028A 028B 029E 02E1 = ok Silent/Fixed @01 #5a8e3ec08f
+for 02A0 = ok Silent/Fixed @02 #057516391e
+for 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #5a8e3ec08f
+
+case full performance mode6
+for 029F 029D = ok BatteryBalanced/Automatic @01 #d3d6a0f26a
+  G 0D/82 00010000 > 00010600
+  G 0D/82 00020000 > 00020600
+for 02C5 02B7 02B8 02C7 = ok BatteryBalanced/Automatic @02 #fa54d52d3d
+  G 0D/82 01010000 > 01010600
+  G 0D/82 01020000 > 01020600
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatteryBalanced/Automatic @01 #fa54d52d3d
+for 02A0 = ok BatteryBalanced/Automatic @02 #d3d6a0f26a
+
+case full performance mode6 manual
+for 029F 029D = ok BatteryBalanced/Fixed @01 #d2ef82d42f
+  G 0D/82 00010000 > 00010601
+  G 0D/82 00020000 > 00020601
+for 02C5 02B7 02B8 02C7 = ok BatteryBalanced/Fixed @02 #8343b61c9b
+  G 0D/82 01010000 > 01010601
+  G 0D/82 01020000 > 01020601
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatteryBalanced/Fixed @01 #8343b61c9b
+for 02A0 = ok BatteryBalanced/Fixed @02 #d2ef82d42f
+
+case full performance mode7
+for 029F 029D = ok HyperBoost+unknown/Automatic @01 #ddc4b5007b
+  G 0D/82 00010000 > 00010700
+  G 0D/82 00020000 > 00020700
+for 02C5 02B8 02C7 = protocol-failed PayloadValidator @02 #fccee90409
+  G 0D/82 01010000 > 01010700
+  G 0D/82 01020000 > 01020700
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #fccee90409
+for 02A0 = ok HyperBoost+unknown/Automatic @02 #ddc4b5007b
+for 02B7 = ok HyperBoost+unknown/Automatic @02 #fccee90409
+
+case full performance mode7 manual
+for 029F 029D = ok HyperBoost+unknown/Fixed @01 #c3410a30b4
+  G 0D/82 00010000 > 00010701
+  G 0D/82 00020000 > 00020701
+for 02C5 02B8 02C7 = protocol-failed PayloadValidator @02 #fceff607db
+  G 0D/82 01010000 > 01010701
+  G 0D/82 01020000 > 01020701
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #fceff607db
+for 02A0 = ok HyperBoost+unknown/Fixed @02 #c3410a30b4
+for 02B7 = ok HyperBoost+unknown/Fixed @02 #fceff607db
+
+case full performance mode8
+for 029F 029D = protocol-failed PayloadValidator @01 #af19788aa6
+  G 0D/82 00010000 > 00010800
+  G 0D/82 00020000 > 00020800
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #f5e9df6be4
+  G 0D/82 01010000 > 01010800
+  G 0D/82 01020000 > 01020800
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #f5e9df6be4
+for 02A0 = protocol-failed PayloadValidator @02 #af19788aa6
+
+case full performance mode8 manual
+for 029F 029D = protocol-failed PayloadValidator @01 #09ceb39ac1
+  G 0D/82 00010000 > 00010801
+  G 0D/82 00020000 > 00020801
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #13f46bd717
+  G 0D/82 01010000 > 01010801
+  G 0D/82 01020000 > 01020801
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #13f46bd717
+for 02A0 = protocol-failed PayloadValidator @02 #09ceb39ac1
+
+case battery performance mode0
+for 029F 029D = ok Balanced/Automatic @01 #6668506fff
+for 02C5 02B7 02B8 02C7 = ok Balanced/Automatic @02 #a396ffefdd
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Automatic @01 #a396ffefdd
+for 02A0 = ok Balanced/Automatic @02 #6668506fff
+
+case battery performance mode0 manual
+for 029F 029D = ok Balanced/Fixed @01 #2924e9d864
+for 02C5 02B7 02B8 02C7 = ok Balanced/Fixed @02 #73607530b6
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Fixed @01 #73607530b6
+for 02A0 = ok Balanced/Fixed @02 #2924e9d864
+
+case battery performance mode1
+for 029F 029D = protocol-failed PayloadValidator @01 #f74ec0df65
+for 02C5 = protocol-failed PayloadValidator @02 #4aaa9c6a30
+for 0255 = ok Performance/Automatic @01 #4aaa9c6a30
+for 02A0 = protocol-failed PayloadValidator @02 #f74ec0df65
+for 02B6 02E1 = ok Turbo/Automatic @01 #4aaa9c6a30
+for 02B7 02B8 02C7 = ok Turbo/Automatic @02 #4aaa9c6a30
+for 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #4aaa9c6a30
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = ok Gaming/Automatic @01 #4aaa9c6a30
+
+case battery performance mode1 manual
+for 029F 029D = protocol-failed PayloadValidator @01 #37ae34e6a1
+for 02C5 = protocol-failed PayloadValidator @02 #61f0d5cdda
+for 0255 = ok Performance/Fixed @01 #61f0d5cdda
+for 02A0 = protocol-failed PayloadValidator @02 #37ae34e6a1
+for 02B6 02E1 = ok Turbo/Fixed @01 #61f0d5cdda
+for 02B7 02B8 02C7 = ok Turbo/Fixed @02 #61f0d5cdda
+for 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #61f0d5cdda
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = ok Gaming/Fixed @01 #61f0d5cdda
+
+case battery performance mode2
+for 029F = ok Performance/Automatic @01 #dc2e30705c
+for 029D = protocol-failed PayloadValidator @01 #dc2e30705c
+for 02C5 02C7 = ok MaximumPower/Automatic @02 #33e45ff2e6
+for 0255 0268 026F 0246 027A 023A = ok Creator/Automatic @01 #33e45ff2e6
+for 02A0 = ok Performance/Automatic @02 #dc2e30705c
+for 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #33e45ff2e6
+for 02B7 02B8 = protocol-failed PayloadValidator @02 #33e45ff2e6
+for 02E1 = ok MaximumPower/Automatic @01 #33e45ff2e6
+
+case battery performance mode2 manual
+for 029F = ok Performance/Fixed @01 #db101d5802
+for 029D = protocol-failed PayloadValidator @01 #db101d5802
+for 02C5 02C7 = ok MaximumPower/Fixed @02 #38e0ebda7b
+for 0255 0268 026F 0246 027A 023A = ok Creator/Fixed @01 #38e0ebda7b
+for 02A0 = ok Performance/Fixed @02 #db101d5802
+for 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #38e0ebda7b
+for 02B7 02B8 = protocol-failed PayloadValidator @02 #38e0ebda7b
+for 02E1 = ok MaximumPower/Fixed @01 #38e0ebda7b
+
+case battery performance mode3
+for 029F 029D = ok BatterySaver/Automatic @01 #82a6730fb7
+for 02C5 02B7 02B8 02C7 = ok BatterySaver/Automatic @02 #5da686c5db
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatterySaver/Automatic @01 #5da686c5db
+for 02A0 = ok BatterySaver/Automatic @02 #82a6730fb7
+
+case battery performance mode3 manual
+for 029F 029D = ok BatterySaver/Fixed @01 #39b32cd6b4
+for 02C5 02B7 02B8 02C7 = ok BatterySaver/Fixed @02 #d9e18e912d
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatterySaver/Fixed @01 #d9e18e912d
+for 02A0 = ok BatterySaver/Fixed @02 #39b32cd6b4
+
+case battery performance mode4
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #bf822b284c
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #3658120775
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #835916d8c6
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #835916d8c6
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case battery performance mode4 manual
+for 029F 029D = ok Custom/Fixed cpu=Medium gpu=Medium @01 #e1070849b6
+for 02C5 02C7 = ok Custom/Fixed cpu=Medium gpu=Medium @02 #434f879a7e
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Fixed cpu=Medium gpu=Medium @01 #434f879a7e
+for 02A0 = ok Custom/Fixed cpu=Medium gpu=Medium @02 #125cc75815
+for 02B6 = ok Custom/Fixed cpu=Medium gpu=Medium @01 #24465e3675
+for 02B7 02B8 = ok Custom/Fixed cpu=Medium gpu=Medium @02 #24465e3675
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #0c45f75b8e
+
+case battery performance mode5
+for 029F 029D = ok Silent/Automatic @01 #a697e2c0d6
+for 02C5 02B7 02B8 02C7 = ok Silent/Automatic @02 #3f08ca87dd
+for 0255 02B6 028C 028A 028B 029E 02E1 = ok Silent/Automatic @01 #3f08ca87dd
+for 02A0 = ok Silent/Automatic @02 #a697e2c0d6
+for 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #3f08ca87dd
+
+case battery performance mode5 manual
+for 029F 029D = ok Silent/Fixed @01 #057516391e
+for 02C5 02B7 02B8 02C7 = ok Silent/Fixed @02 #5a8e3ec08f
+for 0255 02B6 028C 028A 028B 029E 02E1 = ok Silent/Fixed @01 #5a8e3ec08f
+for 02A0 = ok Silent/Fixed @02 #057516391e
+for 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #5a8e3ec08f
+
+case battery performance mode6
+for 029F 029D = ok Balanced/Automatic @01 #d3d6a0f26a
+for 02C5 02B7 02B8 02C7 = ok BatteryBalanced/Automatic @02 #fa54d52d3d
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatteryBalanced/Automatic @01 #fa54d52d3d
+for 02A0 = ok BatteryBalanced/Automatic @02 #d3d6a0f26a
+
+case battery performance mode6 manual
+for 029F 029D = ok Balanced/Fixed @01 #d2ef82d42f
+for 02C5 02B7 02B8 02C7 = ok BatteryBalanced/Fixed @02 #8343b61c9b
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok BatteryBalanced/Fixed @01 #8343b61c9b
+for 02A0 = ok BatteryBalanced/Fixed @02 #d2ef82d42f
+
+case battery performance mode7
+for 029F 029D = ok HyperBoost+unknown/Automatic @01 #ddc4b5007b
+for 02C5 02B8 02C7 = protocol-failed PayloadValidator @02 #fccee90409
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #fccee90409
+for 02A0 = ok HyperBoost+unknown/Automatic @02 #ddc4b5007b
+for 02B7 = ok HyperBoost+unknown/Automatic @02 #fccee90409
+
+case battery performance mode7 manual
+for 029F 029D = ok HyperBoost+unknown/Fixed @01 #c3410a30b4
+for 02C5 02B8 02C7 = protocol-failed PayloadValidator @02 #fceff607db
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #fceff607db
+for 02A0 = ok HyperBoost+unknown/Fixed @02 #c3410a30b4
+for 02B7 = ok HyperBoost+unknown/Fixed @02 #fceff607db
+
+case battery performance mode8
+for 029F 029D = protocol-failed PayloadValidator @01 #af19788aa6
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #f5e9df6be4
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #f5e9df6be4
+for 02A0 = protocol-failed PayloadValidator @02 #af19788aa6
+
+case battery performance mode8 manual
+for 029F 029D = protocol-failed PayloadValidator @01 #09ceb39ac1
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #13f46bd717
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #13f46bd717
+for 02A0 = protocol-failed PayloadValidator @02 #09ceb39ac1
+
+case full performance mode4 levels=0,0
+for 029F 029D = ok Custom/Automatic cpu=Low gpu=Low @01 #b8a8ad3b8f
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000100
+  G 0D/87 000200 > 000200
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=Low gpu=Low @02 #0753a921f7
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010200
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Low gpu=Low @01 #0753a921f7
+for 02A0 = ok Custom/Automatic cpu=Low gpu=Low @02 #6eab1ad2fd
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Low gpu=Low @01 #d82ee162d1
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Low gpu=Low @02 #d82ee162d1
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=0,1
+for 029F 029D = ok Custom/Automatic cpu=Low gpu=Medium @01 #6b606ff772
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000100
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=Low gpu=Medium @02 #8af05c87e6
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010201
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Low gpu=Medium @01 #8af05c87e6
+for 02A0 = ok Custom/Automatic cpu=Low gpu=Medium @02 #4864150d8c
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Low gpu=Medium @01 #1d7e5c9c8c
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Low gpu=Medium @02 #1d7e5c9c8c
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=0,2
+for 029F 029D = ok Custom/Automatic cpu=Low gpu=High @01 #9db2ca68f0
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000100
+  G 0D/87 000200 > 000202
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=Low gpu=High @02 #72356ffc3e
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010202
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Low gpu=High @01 #72356ffc3e
+for 02A0 = ok Custom/Automatic cpu=Low gpu=High @02 #a0e914977b
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Low gpu=High @01 #7d5571c281
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Low gpu=High @02 #7d5571c281
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=0,3
+for 029F 029D = protocol-failed PayloadValidator @01 #83e0c2cad2
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000100
+  G 0D/87 000200 > 000203
+for 02C5 02B7 02B8 = protocol-failed PayloadValidator @02 #0a487cbc6f
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010203
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #0a487cbc6f
+for 02A0 = protocol-failed PayloadValidator @02 #c31e5166df
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010100
+  G 0D/87 010200 > 010203
+for 02C7 = ok Custom/Automatic cpu=Low gpu=Boost @02 #0a487cbc6f
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+for 02E1 = ok Custom/Automatic cpu=Low gpu=Boost @01 #0a487cbc6f
+
+case full performance mode4 levels=1,0
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Low @01 #ed5f67a5e3
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000200
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Low @02 #2daae07c88
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010200
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Low @01 #2daae07c88
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Low @02 #9ae9812796
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Low @01 #538677e197
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Low @02 #538677e197
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=1,1
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #bf822b284c
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #3658120775
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #835916d8c6
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #835916d8c6
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=1,2
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=High @01 #a686a7f1d9
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000202
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=High @02 #2c82afc87f
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010202
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=High @01 #2c82afc87f
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=High @02 #4ea2852159
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=High @01 #4bee345196
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=High @02 #4bee345196
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=1,3
+for 029F 029D = protocol-failed PayloadValidator @01 #558a3f7bc3
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000203
+for 02C5 02B7 02B8 = protocol-failed PayloadValidator @02 #b667bd4a89
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010203
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #b667bd4a89
+for 02A0 = protocol-failed PayloadValidator @02 #c0a75ada6d
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010203
+for 02C7 = ok Custom/Automatic cpu=Medium gpu=Boost @02 #b667bd4a89
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+for 02E1 = ok Custom/Automatic cpu=Medium gpu=Boost @01 #b667bd4a89
+
+case full performance mode4 levels=2,0
+for 029F 029D = ok Custom/Automatic cpu=High gpu=Low @01 #993932009b
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000102
+  G 0D/87 000200 > 000200
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=High gpu=Low @02 #bf79d0844f
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010200
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=High gpu=Low @01 #bf79d0844f
+for 02A0 = ok Custom/Automatic cpu=High gpu=Low @02 #f6685832d4
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=High gpu=Low @01 #bf075f92d9
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=High gpu=Low @02 #bf075f92d9
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=2,1
+for 029F 029D = ok Custom/Automatic cpu=High gpu=Medium @01 #c646966b52
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000102
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic cpu=High gpu=Medium @02 #82547996bd
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010201
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=High gpu=Medium @01 #82547996bd
+for 02A0 = ok Custom/Automatic cpu=High gpu=Medium @02 #31777ae873
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=High gpu=Medium @01 #c304fe75fb
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=High gpu=Medium @02 #c304fe75fb
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=2,2
+for 029F = ok Custom/Automatic cpu=High gpu=High @01 #ba47d4ee23
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000102
+  G 0D/87 000200 > 000202
+  G 07/8F 00 > 00
+for 029D = ok Custom/Automatic @01 #ba47d4ee23
+for 02C5 = ok Custom/Automatic @02 #b9b36ee646
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010202
+for 0255 = ok Custom/Automatic @01 #b9b36ee646
+for 02A0 = ok Custom/Automatic cpu=High gpu=High @02 #5357098163
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=High gpu=High @01 #b6f0bb4ae2
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=High gpu=High @02 #b6f0bb4ae2
+for 02C7 = ok Custom/Automatic cpu=High gpu=High @02 #b9b36ee646
+for 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=High gpu=High @01 #b9b36ee646
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=2,3
+for 029F 029D = protocol-failed PayloadValidator @01 #2a2be19ee3
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000102
+  G 0D/87 000200 > 000203
+for 02C5 02B7 02B8 = protocol-failed PayloadValidator @02 #e5e52c8f2c
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010203
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #e5e52c8f2c
+for 02A0 = protocol-failed PayloadValidator @02 #a5019b8f5b
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010102
+  G 0D/87 010200 > 010203
+for 02C7 = ok Custom/Automatic cpu=High gpu=Boost @02 #e5e52c8f2c
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+for 02E1 = ok Custom/Automatic cpu=High gpu=Boost @01 #e5e52c8f2c
+
+case full performance mode4 levels=3,0
+for 029F = ok Custom/Automatic cpu=Boost gpu=Low @01 #8763c56626
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000103
+  G 0D/87 000200 > 000200
+  G 07/8F 00 > 00
+for 029D = ok Custom/Automatic @01 #8763c56626
+for 02C5 = ok Custom/Automatic @02 #b502c7b891
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010200
+for 0255 0234 024B 024C 0253 0245 024D 0256 = ok Custom/Automatic @01 #b502c7b891
+for 02A0 = ok Custom/Automatic cpu=Boost gpu=Low @02 #31b5f4dfb7
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Boost gpu=Low @01 #f201a4418a
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Boost gpu=Low @02 #f201a4418a
+for 02C7 = ok Custom/Automatic cpu=Boost gpu=Low @02 #b502c7b891
+for 0270 028C 028A 028B 0276 0279 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Boost gpu=Low @01 #b502c7b891
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=3,1
+for 029F = ok Custom/Automatic cpu=Boost gpu=Medium @01 #f033eb9f6a
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000103
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 00
+for 029D = ok Custom/Automatic @01 #f033eb9f6a
+for 02C5 = ok Custom/Automatic @02 #b33db15a6d
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010201
+for 0255 0234 024B 024C 0253 0245 024D 0256 = ok Custom/Automatic @01 #b33db15a6d
+for 02A0 = ok Custom/Automatic cpu=Boost gpu=Medium @02 #34d66836b3
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Boost gpu=Medium @01 #4e81c66a2b
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Boost gpu=Medium @02 #4e81c66a2b
+for 02C7 = ok Custom/Automatic cpu=Boost gpu=Medium @02 #b33db15a6d
+for 0270 028C 028A 028B 0276 0279 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Boost gpu=Medium @01 #b33db15a6d
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=3,2
+for 029F = ok Custom/Automatic cpu=Boost gpu=High @01 #b0b517de26
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000103
+  G 0D/87 000200 > 000202
+  G 07/8F 00 > 00
+for 029D = ok Custom/Automatic @01 #b0b517de26
+for 02C5 = ok Custom/Automatic @02 #7fa54475e8
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010202
+for 0255 0234 024B 024C 0253 0245 024D 0256 = ok Custom/Automatic @01 #7fa54475e8
+for 02A0 = ok Custom/Automatic cpu=Boost gpu=High @02 #307ba8bc3a
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic cpu=Boost gpu=High @01 #54c54a4019
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic cpu=Boost gpu=High @02 #54c54a4019
+for 02C7 = ok Custom/Automatic cpu=Boost gpu=High @02 #7fa54475e8
+for 0270 028C 028A 028B 0276 0279 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Boost gpu=High @01 #7fa54475e8
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=3,3
+for 029F 029D = protocol-failed PayloadValidator @01 #71d631191e
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000103
+  G 0D/87 000200 > 000203
+for 02C5 02B7 02B8 = protocol-failed PayloadValidator @02 #64fc82f148
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010203
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #64fc82f148
+for 02A0 = protocol-failed PayloadValidator @02 #9db673bf35
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010103
+  G 0D/87 010200 > 010203
+for 02C7 = ok Custom/Automatic cpu=Boost gpu=Boost @02 #64fc82f148
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+for 02E1 = ok Custom/Automatic cpu=Boost gpu=Boost @01 #64fc82f148
+
+case full performance mode4 levels=4,0
+for 029F 029D = ok Custom/Automatic @01 #c2c1df3997
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000104
+  G 0D/87 000200 > 000200
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic @02 #93c702ffdc
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010200
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic @01 #93c702ffdc
+for 02A0 = ok Custom/Automatic @02 #5ece025230
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic @01 #fb59ebaa7b
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010200
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic @02 #fb59ebaa7b
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=4,1
+for 029F 029D = ok Custom/Automatic @01 #39d728b34a
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000104
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic @02 #d78cdd4ed4
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010201
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic @01 #d78cdd4ed4
+for 02A0 = ok Custom/Automatic @02 #c834ef5287
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic @01 #32a72e6b10
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic @02 #32a72e6b10
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=4,2
+for 029F 029D = ok Custom/Automatic @01 #fd7b4a952c
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000104
+  G 0D/87 000200 > 000202
+  G 07/8F 00 > 00
+for 02C5 02C7 = ok Custom/Automatic @02 #5b5d08cf01
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010202
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic @01 #5b5d08cf01
+for 02A0 = ok Custom/Automatic @02 #9af78d45d3
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B6 = ok Custom/Automatic @01 #11fecc661c
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010202
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Custom/Automatic @02 #11fecc661c
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 levels=4,3
+for 029F 029D = protocol-failed PayloadValidator @01 #4125f1b0be
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000104
+  G 0D/87 000200 > 000203
+for 02C5 02B7 02B8 = protocol-failed PayloadValidator @02 #92878142ad
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010203
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E = protocol-failed PayloadValidator @01 #92878142ad
+for 02A0 = protocol-failed PayloadValidator @02 #71cd723afe
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010104
+  G 0D/87 010200 > 010203
+for 02C7 = ok Custom/Automatic @02 #92878142ad
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+for 02E1 = ok Custom/Automatic @01 #92878142ad
+
+case full performance mode4 power-mode-control=01
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #affd617760
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 01
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #7578280ef2
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 01
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #f8671811df
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 01
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #f8671811df
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=02
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @01 #c6e97f59da
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 02
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @02 #043336c2d3
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 02
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @01 #dda681c30a
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 02
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @02 #dda681c30a
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=04
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #6c443977f7
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 04
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #af4fa689ba
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 04
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #ce197bc3d6
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 04
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #ce197bc3d6
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=06
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @01 #7fa6866b82
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 06
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @02 #4e3dc4b27f
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 06
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @01 #9be7430fc5
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 06
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @02 #9be7430fc5
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=08
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #62c7704514
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 08
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #00b51c4dde
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 08
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #940c61f757
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 08
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #940c61f757
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=0A
+for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @01 #7616a37ec6
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 0A
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @02 #8c3740087c
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 0A
+for 02B6 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @01 #3633dc10ce
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 0A
+for 02B7 02B8 = ok Custom/Automatic cpu=Medium gpu=Medium maximum-fans @02 #3633dc10ce
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=10
+for 029F 029D = protocol-failed PayloadValidator @01 #b3cc019e71
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > 10
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = protocol-failed PayloadValidator @02 #f76f0a64e0
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 10
+for 02B6 = protocol-failed PayloadValidator @01 #566d343e56
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > 10
+for 02B7 02B8 = protocol-failed PayloadValidator @02 #566d343e56
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance mode4 power-mode-control=FF
+for 029F 029D = protocol-failed PayloadValidator @01 #c37ff48b88
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > FF
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = protocol-failed PayloadValidator @02 #65f1d6362b
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > FF
+for 02B6 = protocol-failed PayloadValidator @01 #1515d69608
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > FF
+for 02B7 02B8 = protocol-failed PayloadValidator @02 #1515d69608
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case full performance selectors-disagree-on-mode
+for 029F 029D = protocol-failed PayloadValidator @01 #0842d461df
+  G 0D/82 00010000 > 00010000
+  G 0D/82 00020000 > 00020500
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #78ccfdef57
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020500
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #78ccfdef57
+for 02A0 = protocol-failed PayloadValidator @02 #0842d461df
+
+case full performance selectors-disagree-on-fans
+for 029F 029D = protocol-failed PayloadValidator @01 #54276dde80
+  G 0D/82 00010000 > 00010000
+  G 0D/82 00020000 > 00020001
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #e29a4b728b
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020001
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #e29a4b728b
+for 02A0 = protocol-failed PayloadValidator @02 #54276dde80
+
+case full performance unknown-fan-flag
+for 029F 029D = protocol-failed PayloadValidator @01 #821e110568
+  G 0D/82 00010000 > 00010002
+  G 0D/82 00020000 > 00020002
+for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #93b458a057
+  G 0D/82 01010000 > 01010002
+  G 0D/82 01020000 > 01020002
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator @01 #93b458a057
+for 02A0 = protocol-failed PayloadValidator @02 #821e110568
+
+case full performance mode0 manual targets=30,40
+for 029F 029D = ok Balanced/Fixed @01 #2924e9d864
+for 02C5 02B7 02B8 02C7 = ok Balanced/Fixed @02 #73607530b6
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Fixed @01 #73607530b6
+for 02A0 = ok Balanced/Fixed @02 #2924e9d864
+
+case full adapter
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok FullPower280W @01 #a5390c29aa
+  G 07/8C 0000 > 1111
+for 02C5 02A0 02B7 02B8 02C7 = ok FullPower280W @02 #a5390c29aa
+
+case limited adapter
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok UsbCPower100W @01 #b694deb685
+  G 07/8C 0000 > 0711
+for 02C5 02A0 02B7 02B8 02C7 = ok UsbCPower100W @02 #b694deb685
+
+case unclassified adapter
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Unknown @01 #afd08a3d18
+  G 07/8C 0000 > 1010
+for 02C5 02A0 02B7 02B8 02C7 = ok Unknown @02 #afd08a3d18
+
+case rejected adapter
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Unknown @01 #a7da7c01b9
+  G 07/8C 0000 > !05
+for 02C5 02A0 02B7 02B8 02C7 = ok Unknown @02 #a7da7c01b9
+
+case battery adapter
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Battery @01 #917fc539bb
+  G 07/8C 0000 > 0011
+for 02C5 02A0 02B7 02B8 02C7 = ok Battery @02 #917fc539bb
+
+case disagreeing adapter
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok FullPower280W @01 #a5390c29aa
+for 02C5 02A0 02B7 02B8 02C7 = ok FullPower280W @02 #a5390c29aa
+
+case battery raw=00
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=off @01 #bf19feaee1
+  G 07/92 00 > 00
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=off @02 #bf19feaee1
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=50
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=off @01 #639c92427a
+  G 07/92 00 > 50
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=off @02 #639c92427a
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=64
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=off @01 #db15d0b639
+  G 07/92 00 > 64
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=off @02 #db15d0b639
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=80
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator @01 #f27f1e16cc
+  G 07/92 00 > 80
+for 02C5 02A0 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #f27f1e16cc
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=B1
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator @01 #7766003dcc
+  G 07/92 00 > B1
+for 02C5 02A0 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #7766003dcc
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=B2
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=50 @01 #ff62e5c215
+  G 07/92 00 > B2
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=50 @02 #ff62e5c215
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=B7
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=55 @01 #e2232e377c
+  G 07/92 00 > B7
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=55 @02 #e2232e377c
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=BC
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=60 @01 #6630a49e5f
+  G 07/92 00 > BC
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=60 @02 #6630a49e5f
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=BE
+for 029F 029D = ok limit=62 @01 #9b5f3f0ad8
+  G 07/92 00 > BE
+for 02C5 02A0 = ok limit=62 @02 #9b5f3f0ad8
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+for 02B6 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator @01 #9b5f3f0ad8
+for 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #9b5f3f0ad8
+
+case battery raw=D0
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = ok limit=80 @01 #1017851077
+  G 07/92 00 > D0
+for 02C5 02A0 02B7 02B8 02C7 = ok limit=80 @02 #1017851077
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case battery raw=E3
+for 029F 029D = ok limit=99 @01 #bb57daf780
+  G 07/92 00 > E3
+for 02C5 02A0 = ok limit=99 @02 #bb57daf780
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+for 02B6 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator @01 #bb57daf780
+for 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #bb57daf780
+
+case battery raw=E4
+for 029F 029D = ok limit=off @01 #42cd1db8a4
+  G 07/92 00 > E4
+for 02C5 02A0 = ok limit=off @02 #42cd1db8a4
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+for 02B6 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator @01 #42cd1db8a4
+for 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #42cd1db8a4
+
+case battery raw=FF
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator @01 #a40ed6ab0f
+  G 07/92 00 > FF
+for 02C5 02A0 02B7 02B8 02C7 = protocol-failed PayloadValidator @02 #a40ed6ab0f
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case full-charge flags=00
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok off @02 #607bd92934
+  G 07/8F 00 > 00
+for 02B6 02E1 = ok off @01 #607bd92934
+
+case local-dimming flags=00
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = ok off @02 #607bd92934
+
+case full-charge flags=01
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok off @02 #f4c4d8210c
+  G 07/8F 00 > 01
+for 02B6 02E1 = ok off @01 #f4c4d8210c
+
+case local-dimming flags=01
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = ok off @02 #f4c4d8210c
+
+case full-charge flags=02
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok off @02 #4cfcca701c
+  G 07/8F 00 > 02
+for 02B6 02E1 = ok off @01 #4cfcca701c
+
+case local-dimming flags=02
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = ok off @02 #4cfcca701c
+
+case full-charge flags=04
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok on @02 #b1a4e07035
+  G 07/8F 00 > 04
+for 02B6 02E1 = ok on @01 #b1a4e07035
+
+case local-dimming flags=04
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = ok off @02 #b1a4e07035
+
+case full-charge flags=08
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok off @02 #a9acd9f082
+  G 07/8F 00 > 08
+for 02B6 02E1 = ok off @01 #a9acd9f082
+
+case local-dimming flags=08
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = ok on @02 #a9acd9f082
+
+case full-charge flags=0C
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok on @02 #50f6de8c65
+  G 07/8F 00 > 0C
+for 02B6 02E1 = ok on @01 #50f6de8c65
+
+case local-dimming flags=0C
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = ok on @02 #50f6de8c65
+
+case full-charge flags=10
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = ok unknown @02 #c25d08a271
+  G 07/8F 00 > 10
+for 02B6 02E1 = ok unknown @01 #c25d08a271
+
+case local-dimming flags=10
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = read-failed content @02 #c25d08a271
+
+case startup-animation payload=0000
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = ok on @02 #401b3beb47
+  G 0F/98 00 > 0000
+
+case startup-animation payload=0001
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = ok off @02 #5b9a5eda3e
+  G 0F/98 00 > 0001
+
+case startup-animation payload=0100
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = ok unknown @02 #5e1c647b0a
+  G 0F/98 00 > 0100
+
+case startup-animation payload=0002
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = ok unknown @02 #9e1dd792df
+  G 0F/98 00 > 0002
+
+case startup-animation payload=00
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = ok on @02 #f525bcf144
+  G 0F/98 00 > 00
+
+case startup-animation payload=01
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = ok off @02 #69b0dd0d3f
+  G 0F/98 00 > 01
+
+case lighting off raw-brightness=FF
+for 029F 0255 = ok Off 0% @01 #864195a6eb
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010500
+for 029D = ok Off 0% @01 #8763b3b75f
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050000
+for 02C5 = ok Off 0% @02 #8763b3b75f
+for 02A0 = ok Off 0% @02 #864195a6eb
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Off 0% @02 #ddae77151d
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000500000000000000000000
+for 028C 028A 028B 0245 = ok Off 0% @01 #ddae77151d
+
+case lighting off raw-brightness=01
+for 029F 0255 = ok Off 0% @01 #821d9a32b5
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 010500
+for 029D = ok Off 0% @01 #9629e3b53c
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050000
+for 02C5 = ok Off 0% @02 #9629e3b53c
+for 02A0 = ok Off 0% @02 #821d9a32b5
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Off 0% @02 #43e3b20502
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000500000000000000000000
+for 028C 028A 028B 0245 = ok Off 0% @01 #43e3b20502
+
+case lighting off raw-brightness=00
+for 029F 0255 = ok Off 0% @01 #d6f4e1319f
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 010500
+for 029D = ok Off 0% @01 #eeeaee46e9
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050000
+for 02C5 = ok Off 0% @02 #eeeaee46e9
+for 02A0 = ok Off 0% @02 #d6f4e1319f
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Off 0% @02 #d8c973f924
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000500000000000000000000
+for 028C 028A 028B 0245 = ok Off 0% @01 #d8c973f924
+
+case lighting static raw-brightness=FF
+for 029F = rejected KeyboardLightingEffect @01 #5eacb925c2
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010501
+for 029D = rejected KeyboardLightingEffect @01 #94c073dc51
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050100
+for 02C5 = rejected KeyboardLightingEffect @02 #94c073dc51
+for 0255 = ok Static 801020 100% @01 #069422a65a
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010501
+  G 03/8A 0000000000 > 0680102000
+for 02A0 = rejected KeyboardLightingEffect @02 #5eacb925c2
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 = ok unknown @02 #41f87aea2a
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000501000001801020000000
+for 02B8 02C7 = ok Static 801020 100% @02 #41f87aea2a
+for 028C 028B 0245 = ok Static 801020 100% @01 #41f87aea2a
+for 028A = ok unknown @01 #41f87aea2a
+
+case lighting static raw-brightness=01
+for 029F = rejected KeyboardLightingEffect @01 #5a806dcb6b
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 010501
+for 029D = rejected KeyboardLightingEffect @01 #bc785e0ee1
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050100
+for 02C5 = rejected KeyboardLightingEffect @02 #bc785e0ee1
+for 0255 = rejected KeyboardLightingCombination @01 #5a806dcb6b
+for 02A0 = rejected KeyboardLightingEffect @02 #5a806dcb6b
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #48d5fe6e55
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000501000001801020000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #48d5fe6e55
+
+case lighting static raw-brightness=00
+for 029F = rejected KeyboardLightingEffect @01 #3f182dac03
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 010501
+for 029D = rejected KeyboardLightingEffect @01 #2ec8d06622
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050100
+for 02C5 = rejected KeyboardLightingEffect @02 #2ec8d06622
+for 0255 = rejected KeyboardLightingCombination @01 #3f182dac03
+for 02A0 = rejected KeyboardLightingEffect @02 #3f182dac03
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #9acb6e9587
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000501000001801020000000
+for 028C 028A 028B 0245 = ok unknown @01 #9acb6e9587
+
+case lighting breathing-random raw-brightness=FF
+for 029F = ok Breathing Random 100% @01 #9b40d731ff
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010502
+for 029D = ok Breathing Random 100% @01 #c1b88e7b06
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050200
+for 02C5 = ok Breathing Random 100% @02 #c1b88e7b06
+for 0255 = ok Breathing Random 100% @01 #7bb79108ea
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010502
+  G 03/8A 0000000000 > 0000000000
+for 02A0 = ok Breathing Random 100% @02 #9b40d731ff
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Breathing Random 100% @02 #1228c17fb7
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000502000000000000000000
+for 028C 028A 028B 0245 = ok Breathing Random 100% @01 #1228c17fb7
+
+case lighting breathing-random raw-brightness=01
+for 029F 0255 = rejected KeyboardLightingCombination @01 #e7b60acc56
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 010502
+for 029D = rejected KeyboardLightingCombination @01 #55d1c1e2c9
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050200
+for 02C5 = rejected KeyboardLightingCombination @02 #55d1c1e2c9
+for 02A0 = rejected KeyboardLightingCombination @02 #e7b60acc56
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #8683f47ad9
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000502000000000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #8683f47ad9
+
+case lighting breathing-random raw-brightness=00
+for 029F 0255 = rejected KeyboardLightingCombination @01 #89ca9aebc4
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 010502
+for 029D = rejected KeyboardLightingCombination @01 #50a6a8c0c3
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050200
+for 02C5 = rejected KeyboardLightingCombination @02 #50a6a8c0c3
+for 02A0 = rejected KeyboardLightingCombination @02 #89ca9aebc4
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #e3bb575273
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000502000000000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #e3bb575273
+
+case lighting breathing-single raw-brightness=FF
+for 029F = ok Breathing Random 100% @01 #9b40d731ff
+for 029D = ok Breathing Random 100% @01 #c1b88e7b06
+for 02C5 = ok Breathing Random 100% @02 #c1b88e7b06
+for 0255 = ok Breathing Single 801020 100% @01 #87c475fb8c
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010502
+  G 03/8A 0000000000 > 0301801020
+for 02A0 = ok Breathing Random 100% @02 #9b40d731ff
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Breathing Single 801020 100% @02 #20b1fbcc70
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000502000001801020000000
+for 028C 028A 028B 0245 = ok Breathing Single 801020 100% @01 #20b1fbcc70
+
+case lighting breathing-single raw-brightness=01
+for 029F 0255 = rejected KeyboardLightingCombination @01 #e7b60acc56
+for 029D = rejected KeyboardLightingCombination @01 #55d1c1e2c9
+for 02C5 = rejected KeyboardLightingCombination @02 #55d1c1e2c9
+for 02A0 = rejected KeyboardLightingCombination @02 #e7b60acc56
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #bd044f73ff
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000502000001801020000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #bd044f73ff
+
+case lighting breathing-single raw-brightness=00
+for 029F 0255 = rejected KeyboardLightingCombination @01 #89ca9aebc4
+for 029D = rejected KeyboardLightingCombination @01 #50a6a8c0c3
+for 02C5 = rejected KeyboardLightingCombination @02 #50a6a8c0c3
+for 02A0 = rejected KeyboardLightingCombination @02 #89ca9aebc4
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #95d99c05d7
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000502000001801020000000
+for 028C 028A 028B 0245 = ok unknown @01 #95d99c05d7
+
+case lighting breathing-dual raw-brightness=FF
+for 029F = ok Breathing Random 100% @01 #9b40d731ff
+for 029D = ok Breathing Random 100% @01 #c1b88e7b06
+for 02C5 = ok Breathing Random 100% @02 #c1b88e7b06
+for 0255 = ok Breathing Random 100% @01 #7bb79108ea
+for 02A0 = ok Breathing Random 100% @02 #9b40d731ff
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Breathing Dual 801020 082090 100% @02 #d397034010
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000502000002801020082090
+for 028C 028A 028B 0245 = ok Breathing Dual 801020 082090 100% @01 #d397034010
+
+case lighting breathing-dual raw-brightness=01
+for 029F 0255 = rejected KeyboardLightingCombination @01 #e7b60acc56
+for 029D = rejected KeyboardLightingCombination @01 #55d1c1e2c9
+for 02C5 = rejected KeyboardLightingCombination @02 #55d1c1e2c9
+for 02A0 = rejected KeyboardLightingCombination @02 #e7b60acc56
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #e893c92549
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000502000002801020082090
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #e893c92549
+
+case lighting breathing-dual raw-brightness=00
+for 029F 0255 = rejected KeyboardLightingCombination @01 #89ca9aebc4
+for 029D = rejected KeyboardLightingCombination @01 #50a6a8c0c3
+for 02C5 = rejected KeyboardLightingCombination @02 #50a6a8c0c3
+for 02A0 = rejected KeyboardLightingCombination @02 #89ca9aebc4
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #a133042da5
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000502000002801020082090
+for 028C 028A 028B 0245 = ok unknown @01 #a133042da5
+
+case lighting spectrum raw-brightness=FF
+for 029F 0255 = ok Spectrum 100% @01 #8c043c06fb
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010503
+for 029D = ok Spectrum 100% @01 #894d18adea
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050300
+for 02C5 = ok Spectrum 100% @02 #894d18adea
+for 02A0 = ok Spectrum 100% @02 #8c043c06fb
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #c018fd648d
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000503000000000000000000
+for 028C 028A 028B 0245 = ok Spectrum 100% @01 #c018fd648d
+
+case lighting spectrum raw-brightness=01
+for 029F 0255 = rejected KeyboardLightingCombination @01 #96df4773df
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 010503
+for 029D = rejected KeyboardLightingCombination @01 #e2afe92526
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050300
+for 02C5 = rejected KeyboardLightingCombination @02 #e2afe92526
+for 02A0 = rejected KeyboardLightingCombination @02 #96df4773df
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #5e9e98306a
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000503000000000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #5e9e98306a
+
+case lighting spectrum raw-brightness=00
+for 029F 0255 = rejected KeyboardLightingCombination @01 #c50c147a37
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 010503
+for 029D = rejected KeyboardLightingCombination @01 #a63c331df2
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050300
+for 02C5 = rejected KeyboardLightingCombination @02 #a63c331df2
+for 02A0 = rejected KeyboardLightingCombination @02 #c50c147a37
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #3602f60d14
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000503000000000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #3602f60d14
+
+case lighting wave-1 raw-brightness=FF
+for 029F = ok Wave Rightward 100% @01 #cd3244271e
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 01050401
+for 029D = ok Wave Rightward 100% @01 #b58495d606
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050401
+for 02C5 = ok Wave Rightward 100% @02 #b58495d606
+for 0255 = rejected KeyboardLightingEffect @01 #cd3244271e
+for 02A0 = ok Wave Rightward 100% @02 #cd3244271e
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Wave Leftward 100% @02 #c47da79650
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000504012800000000000000
+for 028C 028A 028B 0245 = ok Wave Leftward 100% @01 #c47da79650
+
+case lighting wave-1 raw-brightness=01
+for 029F = rejected KeyboardLightingCombination @01 #af8c19684c
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 01050401
+for 029D = rejected KeyboardLightingCombination @01 #f9187f5ffd
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050401
+for 02C5 = rejected KeyboardLightingCombination @02 #f9187f5ffd
+for 0255 = rejected KeyboardLightingEffect @01 #af8c19684c
+for 02A0 = rejected KeyboardLightingCombination @02 #af8c19684c
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #4e7ddddc05
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000504012800000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #4e7ddddc05
+
+case lighting wave-1 raw-brightness=00
+for 029F = rejected KeyboardLightingCombination @01 #b634fab71e
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 01050401
+for 029D = rejected KeyboardLightingCombination @01 #746030f29d
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050401
+for 02C5 = rejected KeyboardLightingCombination @02 #746030f29d
+for 0255 = rejected KeyboardLightingEffect @01 #b634fab71e
+for 02A0 = rejected KeyboardLightingCombination @02 #b634fab71e
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #1c0c1c3037
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000504012800000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #1c0c1c3037
+
+case lighting wave-2 raw-brightness=FF
+for 029F = ok unknown @01 #e5464eaa57
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 01050402
+for 029D = ok unknown @01 #f9e848725d
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050402
+for 02C5 = ok unknown @02 #f9e848725d
+for 0255 = rejected KeyboardLightingEffect @01 #e5464eaa57
+for 02A0 = ok unknown @02 #e5464eaa57
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok Wave Rightward 100% @02 #0b867ba0d1
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000504022800000000000000
+for 028C 028A 028B 0245 = ok Wave Rightward 100% @01 #0b867ba0d1
+
+case lighting wave-2 raw-brightness=01
+for 029F = rejected KeyboardLightingCombination @01 #0a9621c061
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 01050402
+for 029D = rejected KeyboardLightingCombination @01 #66a82f3a94
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050402
+for 02C5 = rejected KeyboardLightingCombination @02 #66a82f3a94
+for 0255 = rejected KeyboardLightingEffect @01 #0a9621c061
+for 02A0 = rejected KeyboardLightingCombination @02 #0a9621c061
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingCombination @02 #c052ff838c
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000504022800000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingCombination @01 #c052ff838c
+
+case lighting wave-2 raw-brightness=00
+for 029F = rejected KeyboardLightingCombination @01 #8c2ec37e56
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 01050402
+for 029D = rejected KeyboardLightingCombination @01 #162b827f44
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050402
+for 02C5 = rejected KeyboardLightingCombination @02 #162b827f44
+for 0255 = rejected KeyboardLightingEffect @01 #8c2ec37e56
+for 02A0 = rejected KeyboardLightingCombination @02 #8c2ec37e56
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #517c3bb948
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000504022800000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #517c3bb948
+
+case lighting mode5 raw-brightness=FF
+for 029F 0255 = rejected KeyboardLightingEffect @01 #14868b77ff
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010505
+for 029D = rejected KeyboardLightingEffect @01 #cd4298b728
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050500
+for 02C5 = rejected KeyboardLightingEffect @02 #cd4298b728
+for 02A0 = rejected KeyboardLightingEffect @02 #14868b77ff
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingEffect @02 #1206df80f7
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000505000000000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingEffect @01 #1206df80f7
+
+case lighting mode5 raw-brightness=01
+for 029F 0255 = rejected KeyboardLightingEffect @01 #c86c1ff8a4
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 010505
+for 029D = rejected KeyboardLightingEffect @01 #a6a727bd0f
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050500
+for 02C5 = rejected KeyboardLightingEffect @02 #a6a727bd0f
+for 02A0 = rejected KeyboardLightingEffect @02 #c86c1ff8a4
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingEffect @02 #2ffc3842f7
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000505000000000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingEffect @01 #2ffc3842f7
+
+case lighting mode5 raw-brightness=00
+for 029F 0255 = rejected KeyboardLightingEffect @01 #eff713788b
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 010505
+for 029D = rejected KeyboardLightingEffect @01 #cd4f75d998
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050500
+for 02C5 = rejected KeyboardLightingEffect @02 #cd4f75d998
+for 02A0 = rejected KeyboardLightingEffect @02 #eff713788b
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = rejected KeyboardLightingEffect @02 #cc4f901251
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000505000000000000000000
+for 028C 028A 028B 0245 = rejected KeyboardLightingEffect @01 #cc4f901251
+
+case lighting mode8 raw-brightness=FF
+for 029F 0255 = rejected KeyboardLightingEffect @01 #9ad045f899
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010508
+for 029D = rejected KeyboardLightingEffect @01 #4a3ee3659a
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 01050800
+for 02C5 = rejected KeyboardLightingEffect @02 #4a3ee3659a
+for 02A0 = rejected KeyboardLightingEffect @02 #9ad045f899
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #8579fa4cf1
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000508000000000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #8579fa4cf1
+
+case lighting mode8 raw-brightness=01
+for 029F 0255 = rejected KeyboardLightingEffect @01 #73730e0e75
+  G 03/83 010500 > 010501
+  G 0F/82 010500 > 010508
+for 029D = rejected KeyboardLightingEffect @01 #8df75ce153
+  G 03/83 010500 > 010501
+  G 0F/82 01050000 > 01050800
+for 02C5 = rejected KeyboardLightingEffect @02 #8df75ce153
+for 02A0 = rejected KeyboardLightingEffect @02 #73730e0e75
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #aef870e716
+  G 03/83 000500 > 000501
+  G 0F/82 000500000000000000000000 > 000508000000000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #aef870e716
+
+case lighting mode8 raw-brightness=00
+for 029F 0255 = rejected KeyboardLightingEffect @01 #4f0777f590
+  G 03/83 010500 > 010500
+  G 0F/82 010500 > 010508
+for 029D = rejected KeyboardLightingEffect @01 #96fcaf00aa
+  G 03/83 010500 > 010500
+  G 0F/82 01050000 > 01050800
+for 02C5 = rejected KeyboardLightingEffect @02 #96fcaf00aa
+for 02A0 = rejected KeyboardLightingEffect @02 #4f0777f590
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = ok unknown @02 #1b918e7e35
+  G 03/83 000500 > 000500
+  G 0F/82 000500000000000000000000 > 000508000000000000000000
+for 028C 028A 028B 0245 = ok unknown @01 #1b918e7e35
+
+case lighting wave-1 compact-reply
+for 029F = ok unknown @01 #e09dd23c04
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > 010504
+for 029D = ok unknown @01 #3d7f1d3948
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > 010504
+for 02C5 = ok unknown @02 #3d7f1d3948
+for 0255 = rejected KeyboardLightingEffect @01 #e09dd23c04
+for 02A0 = ok unknown @02 #e09dd23c04
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+
+case logo state=0 effect=0
+for 029F 029D 02E1 = ok Off @01 #3de568353e
+  G 03/80 010400 > 010400
+for 02C5 = ok Off @02 #3de568353e
+for 0255 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = unavailable
+for 02A0 02B7 02B8 02C7 = ok Off @02 #f8b6b71da0
+  G 03/80 000400 > 000400
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = ok Off @01 #f8b6b71da0
+
+case logo state=0 effect=2
+for 029F 029D 02E1 = ok Off @01 #3de568353e
+for 02C5 = ok Off @02 #3de568353e
+for 0255 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = unavailable
+for 02A0 02B7 02B8 02C7 = ok Off @02 #f8b6b71da0
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = ok Off @01 #f8b6b71da0
+
+case logo state=1 effect=0
+for 029F 029D 02E1 = ok Static @01 #962eac2753
+  G 03/80 010400 > 010401
+  G 03/82 010400 > 010400
+for 02C5 = ok Static @02 #962eac2753
+for 0255 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = unavailable
+for 02A0 02B7 02B8 02C7 = ok Static @02 #3755c68533
+  G 03/80 000400 > 000401
+  G 03/82 000400 > 000400
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = ok Static @01 #3755c68533
+
+case logo state=1 effect=2
+for 029F 029D 02E1 = ok Breathing @01 #5090541379
+  G 03/80 010400 > 010401
+  G 03/82 010400 > 010402
+for 02C5 = ok Breathing @02 #5090541379
+for 0255 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = unavailable
+for 02A0 02B7 02B8 02C7 = ok Breathing @02 #3eb4d7e01c
+  G 03/80 000400 > 000401
+  G 03/82 000400 > 000402
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = ok Breathing @01 #3eb4d7e01c
+
+case logo state=1 effect=1
+for 029F 029D 02E1 = rejected LogoLightingEffect @01 #572d84ff8d
+  G 03/80 010400 > 010401
+  G 03/82 010400 > 010401
+for 02C5 = rejected LogoLightingEffect @02 #572d84ff8d
+for 0255 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = unavailable
+for 02A0 02B7 02B8 02C7 = rejected LogoLightingEffect @02 #100db78c9a
+  G 03/80 000400 > 000401
+  G 03/82 000400 > 000401
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = rejected LogoLightingEffect @01 #100db78c9a
+
+case logo state=2 effect=0
+for 029F 029D 02E1 = rejected LogoLightingState @01 #781a2f7739
+  G 03/80 010400 > 010402
+for 02C5 = rejected LogoLightingState @02 #781a2f7739
+for 0255 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = unavailable
+for 02A0 02B7 02B8 02C7 = rejected LogoLightingState @02 #fb1dfa97e7
+  G 03/80 000400 > 000402
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = rejected LogoLightingState @01 #fb1dfa97e7
+
+case independent all
+for 029F 029D 02C5 0255 02A0 = ok unknown
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0256 026E 026D 023A 0233 = ok brightness=100 logo=Breathing @01 #7e527b32ab
+  G 03/83 010500 > 0105FF
+  G 03/80 000400 > 000401
+  G 03/82 000400 > 000402
+for 02B7 02B8 = ok brightness=100 logo=Breathing @02 #ec34c2bcc7
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > 000401
+  G 03/82 000400 > 000402
+for 02C7 = ok brightness=100 logo=Breathing vapor-chamber=on touchpad=on @02 #b770c1845f
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > 000401
+  G 03/82 000400 > 000402
+  G 03/80 002600 > 002601
+  G 00/D9 000100 > 000101
+for 028C 028B 0245 = ok brightness=100 logo=Breathing @01 #ec34c2bcc7
+for 028A = ok brightness=100 logo=unknown @01 #0e1cf8afc4
+  G 03/83 000500 > 0005FF
+for 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = ok brightness=100 logo=unknown @01 #46ae06ef6e
+  G 03/83 010500 > 0105FF
+for 02E1 = ok brightness=100 logo=Breathing @01 #61933355dc
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010401
+  G 03/82 010400 > 010402
+
+case independent brightness
+for 029F 029D 02C5 0255 02A0 = ok unknown
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok brightness=100 logo=unknown @01 #46ae06ef6e
+for 02B7 02B8 02C7 = ok brightness=100 logo=unknown @02 #0e1cf8afc4
+for 028C 028A 028B 0245 = ok brightness=100 logo=unknown @01 #0e1cf8afc4
+
+case independent logo
+for 029F 029D 02C5 0255 02A0 028A 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = ok unknown
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 0256 026E 026D 023A 0233 = ok brightness=unknown logo=Breathing @01 #3eb4d7e01c
+for 02B7 02B8 02C7 = ok brightness=unknown logo=Breathing @02 #3eb4d7e01c
+for 02E1 = ok brightness=unknown logo=Breathing @01 #5090541379
+
+case independent vapor-chamber
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02C7 = ok brightness=unknown logo=unknown vapor-chamber=on @02 #3959b66ed3
+  G 03/80 002600 > 002601
+
+case independent touchpad
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02C7 = ok brightness=unknown logo=unknown touchpad=on @02 #d6e3dd9cca
+  G 00/D9 000100 > 000101
+
+case performance register 0D/82 not-supported
+for 029F 029D = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #df64bd71f6
+  G 0D/82 00010000 > !05
+for 02C5 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #55dbb6cca3
+  G 0D/82 01010000 > !05
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #55dbb6cca3
+for 02A0 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #df64bd71f6
+
+case manual register 0D/81 not-supported
+for 029F 029D = ok Balanced/Fixed @01 #2924e9d864
+for 02C5 02B7 02B8 02C7 = ok Balanced/Fixed @02 #73607530b6
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Fixed @01 #73607530b6
+for 02A0 = ok Balanced/Fixed @02 #2924e9d864
+
+case custom register 0D/87 not-supported
+for 029F 029D = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #c8acce814d
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > !05
+for 02C5 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #6852686ee5
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > !05
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #6852686ee5
+for 02A0 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #275a35c2c4
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > !05
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case custom register 07/8F not-supported
+for 029F 029D = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #4d4b03c131
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 000100 > 000101
+  G 0D/87 000200 > 000201
+  G 07/8F 00 > !05
+for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #d2201a6a07
+for 02A0 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #235f9f1374
+  G 0D/82 00010000 > 00010400
+  G 0D/82 00020000 > 00020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > !05
+for 02B6 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #b228f35c4d
+  G 0D/82 01010000 > 01010400
+  G 0D/82 01020000 > 01020400
+  G 0D/87 010100 > 010101
+  G 0D/87 010200 > 010201
+  G 07/8F 00 > !05
+for 02B7 02B8 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #b228f35c4d
+for 0268 026F 0246 027A 023A 023B 0233 0240 0239 024A 0252 0259 = protocol-failed PayloadValidator @01 #d1fb54b9e9
+
+case battery register 07/92 not-supported
+for 029F 029D 02B6 028C 028A 028B 029E 02E1 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #15b693486b
+  G 07/92 00 > !05
+for 02C5 02A0 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #15b693486b
+for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 023A 023B 0233 0240 0239 024A 0252 0259 = unavailable
+
+case full-charge register 07/8F not-supported
+for 029F 029D 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 = ok unknown
+for 02C5 02A0 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #bdbcff9460
+  G 07/8F 00 > !05
+for 02B6 02E1 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #bdbcff9460
+
+case local-dimming register 07/8F not-supported
+for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #bdbcff9460
+
+case startup register 0F/98 not-supported
+for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02A0 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #8a0f8062b5
+  G 0F/98 00 > !05
+
+case lighting register 03/83 not-supported
+for 029F 029D 0255 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #c5fb47a12e
+  G 03/83 010500 > !05
+for 02C5 02A0 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #c5fb47a12e
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #f2f232fe79
+  G 03/83 000500 > !05
+for 028C 028A 028B 0245 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #f2f232fe79
+
+case lighting register 0F/82 not-supported
+for 029F 0255 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #213fa20c09
+  G 03/83 010500 > 0105FF
+  G 0F/82 010500 > !05
+for 029D = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #3bb5c22545
+  G 03/83 010500 > 0105FF
+  G 0F/82 01050000 > !05
+for 02C5 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #3bb5c22545
+for 02A0 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #213fa20c09
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok unknown
+for 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #5a44d3996d
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > !05
+for 028C 028A 028B 0245 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #5a44d3996d
+
+case independent register 03/80 not-supported
+for 029F 029D 02C5 0255 02A0 = ok unknown
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0256 026E 026D 023A 0233 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #6a940f8518
+  G 03/83 010500 > 0105FF
+  G 03/80 000400 > !05
+for 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #933e5a4917
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > !05
+for 028C 028B 0245 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #933e5a4917
+for 028A = ok brightness=100 logo=unknown @01 #0e1cf8afc4
+for 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = ok brightness=100 logo=unknown @01 #46ae06ef6e
+for 02E1 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #72076b2422
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > !05
+
+case independent register 03/82 not-supported
+for 029F 029D 02C5 0255 02A0 = ok unknown
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0256 026E 026D 023A 0233 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #fb5fe8117e
+  G 03/83 010500 > 0105FF
+  G 03/80 000400 > 000401
+  G 03/82 000400 > !05
+for 02B7 02B8 02C7 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @02 #25c719dcc2
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > 000401
+  G 03/82 000400 > !05
+for 028C 028B 0245 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #25c719dcc2
+for 028A = ok brightness=100 logo=unknown @01 #0e1cf8afc4
+for 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = ok brightness=100 logo=unknown @01 #46ae06ef6e
+for 02E1 = read-failed ProtocolFailure/ProtocolValidation/Status session-ended @01 #8d8c5eecf2
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010401
+  G 03/82 010400 > !05
+
+case adapter register 07/8C not-supported
+for 029F 029D 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Unknown @01 #a7da7c01b9
+for 02C5 02A0 02B7 02B8 02C7 = ok Unknown @02 #a7da7c01b9

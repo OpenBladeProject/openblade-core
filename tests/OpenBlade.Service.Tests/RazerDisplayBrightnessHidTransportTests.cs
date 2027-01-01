@@ -88,7 +88,7 @@ public sealed class RazerDisplayBrightnessHidTransportTests
             FindRepositoryRoot(),
             "src",
             "OpenBlade.Service",
-            "Program.cs"));
+            "ServiceComposition.cs"));
         Assert.Contains(
             "AddSingleton<IDisplayBrightnessHidController, DisplayBrightnessHidController>()",
             program,

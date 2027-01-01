@@ -171,7 +171,7 @@ internal static class ProductionLightingEvidenceSource
         "5177FA9F6F91D96C9C34C5506CDA8EDC0A86EE5B5EEFA5F4322F4E4633C23521";
 
     private const string ApprovedSemanticAdmissionFixtureSha256 =
-        "9F70CE8889361D153D50BDAA14E414A71CEDEF54BD3D5FE4B6EE612BE3DEED31";
+        "5B73F15B0EBC1BFCFEC9710013FDB9B2D44EE2054E863C0E51261B23A181691F";
 
     private static readonly JsonSerializerOptions SerializerOptions =
         new(JsonSerializerDefaults.Web)
@@ -301,9 +301,15 @@ internal static class ProductionLightingEvidenceSource
                 LightingEffect.Wheel,
                 LightingEffect.Ripple,
                 LightingEffect.AmbientAwareness,
+                // Audio Meter hands the port the same session frame as Ambient
+                // Awareness, and an imported Sequence renders its timeline frames:
+                // both draw through the 03/0B matrix frame this manifest admits, over
+                // its hole mask and regional projection, and send no other command.
+                LightingEffect.AudioMeter,
                 // Host-software Fire reuses the same exact-model frame contract.
                 // The original physical-capture action list remains unchanged.
                 LightingEffect.Fire,
+                LightingEffect.Sequence,
             ],
             [
                 LightingRefreshRate.ThirtyHz,

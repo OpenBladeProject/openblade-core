@@ -61,6 +61,15 @@ public sealed class BrokerEnrollmentTests : IDisposable
         Assert.DoesNotContain(" ", Encoding.UTF8.GetString(bytes));
     }
 
+    [Fact]
+    public void Codec_RefusesTheProductInstallation()
+    {
+        BrokerEnrollment enrollment = CreateEnrollment() with { InstallationId = Guid.Parse(OpenBlade.NativeCustody.NativeReleaseTrust.Installation) };
+
+        Assert.Contains("belongs to OpenBlade releases", Assert.Throws<InvalidDataException>(() =>
+            BrokerEnrollmentCodec.SerializeCanonical(enrollment)).Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("{\"schemaVersion\":1}")]
     [InlineData("{\"schemaVersion\":1,\"schemaVersion\":1,\"installationId\":\"11111111-1111-1111-1111-111111111111\",\"enrolledAccountSid\":\"S-1-5-21-1-2-3-1001\",\"brokerVersion\":\"1.0.0\",\"releasePolicyId\":\"stable-v1\",\"enrolledAt\":\"2026-08-27T00:00:00.0000000Z\"}")]
@@ -75,7 +84,8 @@ public sealed class BrokerEnrollmentTests : IDisposable
     public async Task Store_IsCreateOnceAndMissingFailsClosed()
     {
         BrokerPaths paths = BrokerPaths.CreateForTests(root);
-        BrokerEnrollmentStore store = new(paths);
+        int readinessChecks = 0;
+        BrokerEnrollmentStore store = new(paths, () => readinessChecks++);
         Directory.CreateDirectory(root);
 
         await Assert.ThrowsAsync<FileNotFoundException>(() => store.LoadAsync());
@@ -85,6 +95,18 @@ public sealed class BrokerEnrollmentTests : IDisposable
         await Assert.ThrowsAsync<IOException>(() => store.CreateOnceAsync(expected));
 
         Assert.Equal(expected, await store.LoadAsync());
+        Assert.Equal(2, readinessChecks);
+    }
+
+    [Fact]
+    public async Task Store_RefusedReadinessWritesNoEnrollment()
+    {
+        BrokerPaths paths = BrokerPaths.CreateForTests(Path.Combine(root, "broker"));
+        BrokerEnrollmentStore store = new(paths, () => throw new IOException("native custody is unresolved"));
+
+        await Assert.ThrowsAsync<IOException>(() => store.CreateOnceAsync(CreateEnrollment()));
+
+        Assert.False(Directory.Exists(paths.RootDirectory));
     }
 
     [Fact]

@@ -7,7 +7,7 @@ using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent.Tests;
 
-public sealed class ServiceLampArrayObservationLoopTests
+public sealed partial class ServiceLampArrayObservationLoopTests
 {
     [Fact]
     public void EligibilityRequiresAVerifiedReviewedModelInTheActiveSession()

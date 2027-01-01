@@ -42,4 +42,46 @@ Dó ýóú wánt tó cóntínúé? ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value
   <data name="OpenBlade requires the 64-bit .NET 10 Desktop Runtime ({0} or a newer 10.0 patch). Install or repair .NET 10 Desktop Runtime, then try again." xml:space="preserve">
     <value>[!! OpenBlade réqúírés thé 64-bít .NÉT 10 Désktóp Rúntímé ({0} ór á néwér 10.0 pátch). Ínstáll ór répáír .NÉT 10 Désktóp Rúntímé, thén trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="HyperBoost has a saved setting that was not restored. Connect the charger, open OpenBlade, choose Retry saved setting, then run this installer again. If Retry saved setting doesn't work, restart the computer, turn HyperBoost off, and try again." xml:space="preserve">
+    <value>[!! HýpérBóóst hás á sávéd séttíng thát wás nót réstóréd. Cónnéct thé chárgér, ópén OpenBlade, chóósé Rétrý sávéd séttíng, thén rún thís ínstállér ágáín. Íf Rétrý sávéd séttíng dóésn't wórk, réstárt thé cómpútér, túrn HýpérBóóst óff, ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade could not confirm that HyperBoost is off. Close Razer Synapse and other fan or performance software, turn HyperBoost off in OpenBlade, then run this installer again. If HyperBoost can't be turned off, restart the computer and try again." xml:space="preserve">
+    <value>[!! OpenBlade cóúld nót cónfírm thát HýpérBóóst ís óff. Clósé Razer Sýnápsé ánd óthér fán ór pérfórmáncé sóftwáré, túrn HýpérBóóst óff ín OpenBlade, thén rún thís ínstállér ágáín. Íf HýpérBóóst cán't bé túrnéd óff, réstárt thé cómpútér ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade has not confirmed an earlier change to a laptop control. Open OpenBlade, wait until its controls are available, then run this installer again." xml:space="preserve">
+    <value>[!! OpenBlade hás nót cónfírméd án éárlíér chángé tó á láptóp cóntról. Ópén OpenBlade, wáít úntíl íts cóntróls áré áváíláblé, thén rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade has not moved the settings of an earlier version yet. Sign in to the account that installed OpenBlade, start OpenBlade once, then run this installer again." xml:space="preserve">
+    <value>[!! OpenBlade hás nót móvéd thé séttíngs óf án éárlíér vérsíón ýét. Sígn ín tó thé áccóúnt thát ínstálléd OpenBlade, stárt OpenBlade óncé, thén rún thís ínstállér ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade could not read its saved data ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! OpenBlade cóúld nót réád íts sávéd dátá ({0}). Rún thís ínstállér ágáín. Íf thís háppéns ágáín, ópén OpenBlade, séléct Éxpórt díágnóstícs ín Ábóút, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade could not open its data folder ({0}). Run this installer again. If this happens again, open OpenBlade, select Export diagnostics in About, then Report a problem and attach the file." xml:space="preserve">
+    <value>[!! OpenBlade cóúld nót ópén íts dátá fóldér ({0}). Rún thís ínstállér ágáín. Íf thís háppéns ágáín, ópén OpenBlade, séléct Éxpórt díágnóstícs ín Ábóút, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="{0} Nothing was changed." xml:space="preserve">
+    <value>[!! {0} Nóthíng wás chángéd. ~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>[!! OpenBlade cánnót cóntról thís láptóp, bécáúsé thé récórds thát ánóthér vérsíón óf OpenBlade léft ón thís cómpútér cóúld nót bé cónfírméd. Ínstáll thé néwést vérsíón óf OpenBlade. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>[!! OpenBlade cánnót cóntról thís láptóp, bécáúsé ít cóúld nót chéck íts récórds ón thís cómpútér. Réstárt thé cómpútér, thén rún thís ínstállér ágáín. Íf thís háppéns ágáín, répórt á próblém ón GitHub ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again." xml:space="preserve">
+    <value>[!! Sétúp cóúld nót chéck thé récórds óf ánóthér OpenBlade vérsíón, bécáúsé á prógrám ís úsíng thém. Nóthíng wás chángéd. Rún thís ínstállér ágáín. Íf thís háppéns ágáín, réstárt thé cómpútér ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again." xml:space="preserve">
+    <value>[!! Thís ínstállér's vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé á látér vérsíón wás nót rémóvéd cómplétélý. Nóthíng wás chángéd. Rún thé ínstállér óf thé látér vérsíón ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log." xml:space="preserve">
+    <value>[!! Thís vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé ít cánnót réád thé récórds thát ánóthér vérsíón léft héré. Nóthíng wás chángéd. Ínstáll thé néwést OpenBlade vérsíón. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub ánd áttách thé sétúp lóg. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub." xml:space="preserve">
+    <value>[!! Thís vérsíón óf OpenBlade cánnót stárt ón thís cómpútér, bécáúsé ít cánnót réád thé récórds thát ánóthér vérsíón léft héré. Nóthíng wás chángéd. Ínstáll thé néwést OpenBlade vérsíón. Íf thís ís álréádý thé néwést vérsíón, répórt á próblém ón GitHub. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Another program still holds the deleted folder {0} open. The installed version was not changed. Restart the computer, then run Setup again." xml:space="preserve">
+    <value>[!! Ánóthér prógrám stíll hólds thé délétéd fóldér {0} ópén. Thé ínstálléd vérsíón wás nót chángéd. Réstárt thé cómpútér, thén rún Sétúp ágáín. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

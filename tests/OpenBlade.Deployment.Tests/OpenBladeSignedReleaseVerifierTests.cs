@@ -11,7 +11,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
     {
         using TestRelease release = TestRelease.Create();
 
-        OpenBladeVerifiedRelease verified = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease verified = OpenBladeLocalDevRelease.Verify(
             release.ManifestBytes,
             release.SignatureBytes,
             release.Policy);
@@ -33,7 +33,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.SignatureInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(mutated, release.SignatureBytes, release.Policy));
+            () => OpenBladeLocalDevRelease.Verify(mutated, release.SignatureBytes, release.Policy));
     }
 
     [Fact]
@@ -45,13 +45,13 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.SignatureInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(release.ManifestBytes, mutated, release.Policy));
+            () => OpenBladeLocalDevRelease.Verify(release.ManifestBytes, mutated, release.Policy));
         AssertFailure(
             OpenBladeReleaseVerificationFailure.SignatureLengthInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(release.ManifestBytes, new byte[63], release.Policy));
+            () => OpenBladeLocalDevRelease.Verify(release.ManifestBytes, new byte[63], release.Policy));
         AssertFailure(
             OpenBladeReleaseVerificationFailure.SignatureLengthInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(release.ManifestBytes, new byte[65], release.Policy));
+            () => OpenBladeLocalDevRelease.Verify(release.ManifestBytes, new byte[65], release.Policy));
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.UnknownSigningKey,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 release.SignatureBytes,
                 unknownKeyPolicy));
@@ -83,13 +83,13 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.PolicyDisabled,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 release.SignatureBytes,
                 release.Policy with { Enabled = false }));
         AssertFailure(
             OpenBladeReleaseVerificationFailure.PolicyInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 release.SignatureBytes,
                 new OpenBladeReleaseTrustPolicy(true, [])));
@@ -109,7 +109,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
         byte[] changed = Replace(release.ManifestBytes, oldText, newText);
 
         OpenBladeReleaseVerificationException exception = Assert.Throws<OpenBladeReleaseVerificationException>(
-            () => OpenBladeSignedReleaseVerifier.Verify(changed, release.SignatureBytes, release.Policy));
+            () => OpenBladeLocalDevRelease.Verify(changed, release.SignatureBytes, release.Policy));
 
         Assert.Contains(
             exception.Failure,
@@ -136,7 +136,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.ManifestInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 Replace(release.ManifestBytes, oldText, newText),
                 release.SignatureBytes,
                 release.Policy));
@@ -154,7 +154,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.ManifestInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 Replace(release.ManifestBytes, oldText, newText),
                 release.SignatureBytes,
                 release.Policy));
@@ -167,7 +167,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.ManifestInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 Replace(
                     release.ManifestBytes,
                     release.InstallerSha256,
@@ -186,13 +186,13 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.ManifestSizeInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 oversizedManifest,
                 release.SignatureBytes,
                 release.Policy));
         AssertFailure(
             OpenBladeReleaseVerificationFailure.PublicKeyInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 release.SignatureBytes,
                 new OpenBladeReleaseTrustPolicy(
@@ -215,7 +215,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.PublicKeyInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 release.SignatureBytes,
                 policy));
@@ -231,7 +231,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.PolicyInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 release.SignatureBytes,
                 policy));
@@ -249,7 +249,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.SignatureInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 release.ManifestBytes,
                 undomainedSignature,
                 release.Policy));
@@ -263,10 +263,10 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         AssertFailure(
             OpenBladeReleaseVerificationFailure.ManifestInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(withBom, release.SignatureBytes, release.Policy));
+            () => OpenBladeLocalDevRelease.Verify(withBom, release.SignatureBytes, release.Policy));
         AssertFailure(
             OpenBladeReleaseVerificationFailure.ManifestInvalid,
-            () => OpenBladeSignedReleaseVerifier.Verify(
+            () => OpenBladeLocalDevRelease.Verify(
                 Replace(
                     release.ManifestBytes,
                     "\"installerSize\":12345678",
@@ -279,7 +279,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
     public async Task VerifyInstallerAsync_AcceptsOnlySignedSizeAndHash()
     {
         using TestRelease release = TestRelease.CreateWithRealInstallerIdentity();
-        OpenBladeVerifiedRelease verified = OpenBladeSignedReleaseVerifier.Verify(
+        OpenBladeVerifiedRelease verified = OpenBladeLocalDevRelease.Verify(
             release.ManifestBytes,
             release.SignatureBytes,
             release.Policy);
@@ -326,7 +326,7 @@ public sealed class OpenBladeSignedReleaseVerifierTests
         Assert.Equal(expected, exception.Failure);
     }
 
-    private sealed class TestRelease : IDisposable
+    internal sealed class TestRelease : IDisposable
     {
         private readonly ECDsa signingKey;
 
@@ -360,6 +360,15 @@ public sealed class OpenBladeSignedReleaseVerifierTests
             return clone;
         }
 
+        internal TestRelease SignSiblingInstaller(byte[] bytes)
+        {
+            var manifest = OpenBladeReleaseManifestCodec.ParseCanonical(ManifestBytes, OpenBlade.NativeCustody.NativeTrustDomain.LocalDev) with
+            { InstallerSize = bytes.Length, InstallerSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
+            byte[] encoded = OpenBladeLocalDevRelease.SerializeCanonical(manifest);
+            byte[] signature = signingKey.SignHash(OpenBladeLocalDevRelease.ComputeSigningDigest(encoded), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return new(CloneSigningKey(), encoded, signature, Policy, bytes, manifest.InstallerSha256) { SigningKeyId = SigningKeyId };
+        }
+
         public static TestRelease Create()
         {
             return CreateCore(12345678, new string('b', 64), []);
@@ -367,15 +376,20 @@ public sealed class OpenBladeSignedReleaseVerifierTests
 
         public static TestRelease CreateWithRealInstallerIdentity()
         {
-            byte[] installerBytes = Encoding.UTF8.GetBytes("synthetic OpenBlade installer fixture");
-            string installerSha256 = Convert.ToHexString(SHA256.HashData(installerBytes)).ToLowerInvariant();
-            return CreateCore(installerBytes.Length, installerSha256, installerBytes);
+            return CreateWithInstallerBytes("synthetic OpenBlade installer fixture"u8.ToArray());
+        }
+
+        internal static TestRelease CreateWithInstallerBytes(byte[] installerBytes,
+            string? sourceRevision = null, string version = "65535.1.2.3", long sequence = 1)
+        {
+            string installerSha256 = Convert.ToHexStringLower(SHA256.HashData(installerBytes));
+            return CreateCore(installerBytes.Length, installerSha256, installerBytes, sourceRevision, version, sequence);
         }
 
         private static TestRelease CreateCore(
             long installerSize,
             string installerSha256,
-            byte[] installerBytes)
+            byte[] installerBytes, string? sourceRevision = null, string version = "65535.1.2.3", long sequence = 1)
         {
             ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             byte[] subjectPublicKeyInfo = signingKey.ExportSubjectPublicKeyInfo();
@@ -387,11 +401,11 @@ public sealed class OpenBladeSignedReleaseVerifierTests
                 SigningKeyCurve = OpenBladeReleaseManifestCodec.SigningKeyCurve,
                 SigningKeyId = signingKeyId,
                 InstallationId = new Guid("11111111-1111-1111-1111-111111111111"),
-                Sequence = 1,
-                Channel = OpenBladeReleaseManifestCodec.LocalDevChannel,
+                Sequence = sequence,
+                Channel = OpenBladeLocalDevRelease.Channel,
                 Product = OpenBladeReleaseManifestCodec.Product,
-                Version = "65535.1.2.3",
-                SourceRevision = new string('a', 40),
+                Version = version,
+                SourceRevision = sourceRevision ?? new string('a', 40),
                 Architecture = OpenBladeReleaseManifestCodec.Architecture,
                 MinimumWindowsBuild = OpenBladeReleaseManifestCodec.MinimumWindowsBuild,
                 InstallerFileName = OpenBladeReleaseManifestCodec.InstallerFileName,
@@ -401,9 +415,9 @@ public sealed class OpenBladeSignedReleaseVerifierTests
                 InstallerSize = installerSize,
                 InstallerSha256 = installerSha256,
             };
-            byte[] manifestBytes = OpenBladeReleaseManifestCodec.SerializeCanonical(manifest);
+            byte[] manifestBytes = OpenBladeLocalDevRelease.SerializeCanonical(manifest);
             byte[] signatureBytes = signingKey.SignHash(
-                OpenBladeSignedReleaseVerifier.ComputeSigningDigest(manifestBytes),
+                OpenBladeLocalDevRelease.ComputeSigningDigest(manifestBytes),
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             OpenBladeReleaseTrustPolicy policy = new(
                 true,

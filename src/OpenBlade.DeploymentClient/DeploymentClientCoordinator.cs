@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Security.Cryptography;
+using OpenBlade.Tray;
 
 namespace OpenBlade.DeploymentClient;
 
@@ -31,10 +32,13 @@ internal sealed class DeploymentClientCoordinator(
     Action<string>? diagnostic = null,
     TimeProvider? timeProvider = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
-    ICpuVoltageHostStatusVerifier? cpuVoltageHost = null)
+    ICpuVoltageHostStatusVerifier? cpuVoltageHost = null,
+    ISelectedSessionAgentSource? selectedAgent = null)
 {
-    private static readonly TimeSpan SessionAgentSurvivalWindow = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan StartupSurvivalWindow = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan StartupInventoryTimeout = TimeSpan.FromSeconds(10);
+    // Starting the Tray covers two process starts: the Tray, then its Agent.
+    private static readonly TimeSpan TrayStartupInventoryTimeout = 2 * StartupInventoryTimeout;
     private static readonly TimeSpan StartupInventoryPollInterval = TimeSpan.FromMilliseconds(100);
     private const string ExactRollbackCode = "install-rolled-back";
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
@@ -78,6 +82,11 @@ internal sealed class DeploymentClientCoordinator(
                 return Fail("installed-paths-unavailable");
             }
 
+            if (!TrySelectAgent(ref expectedPaths))
+            {
+                return false;
+            }
+
             InstalledProcessInventory initialInventory = inventory.Inspect(expectedPaths);
             if (!initialInventory.TryGetRestorableShape(out InstalledProcessShape originalShape))
             {
@@ -95,6 +104,11 @@ internal sealed class DeploymentClientCoordinator(
                 {
                     return Fail("installed-payload-unverified-before-shutdown");
                 }
+
+                verifiedBeforeShutdown = verifiedBeforeShutdown with
+                {
+                    NativeSessionAgentExecutable = expectedPaths.NativeSessionAgentExecutable,
+                };
 
                 if (!ValidateLaunchContext(launchContext))
                 {
@@ -244,6 +258,12 @@ internal sealed class DeploymentClientCoordinator(
             return Fail("installed-payload-unverified");
         }
 
+        // The install may have changed the backend, so read the selection again.
+        if (!TrySelectAgent(ref paths))
+        {
+            return false;
+        }
+
         if (!inventory.Inspect(paths).IsEmpty)
         {
             return Fail("installed-processes-already-running");
@@ -280,6 +300,7 @@ internal sealed class DeploymentClientCoordinator(
         InstalledPayloadPaths? paths = installedPayload.GetVerifiedPaths();
         if (paths is null
             || !InstalledPayloadPathPolicy.IsExact(paths, expectedPaths)
+            || !TrySelectAgent(ref paths)
             || !inventory.Inspect(paths).IsEmpty)
         {
             return;
@@ -301,31 +322,12 @@ internal sealed class DeploymentClientCoordinator(
             return true;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!ValidateLaunchContext(launchContext))
+        // The Tray chooses and starts the Agent of the active backend. The Agent
+        // is started here only to restore one that was running without a Tray.
+        bool agentOnly = shape == InstalledProcessShape.SessionAgentOnly;
+        if (agentOnly && paths.NativeSessionAgentExecutable is not null)
         {
-            return false;
-        }
-
-        using ILaunchedDeploymentProcess? sessionAgent = launchContext.Launch(
-            InstalledProcessLaunchPlan.SessionAgent(paths));
-        if (sessionAgent is null
-            || !await sessionAgent.RemainsAliveAsync(SessionAgentSurvivalWindow)
-                .ConfigureAwait(false))
-        {
-            return Fail("session-agent-relaunch-failed");
-        }
-
-        string? agentFailure = await WaitForStartupInventoryAsync(
-            paths, sessionAgent, tray: null, cancellationToken).ConfigureAwait(false);
-        if (agentFailure is not null)
-        {
-            return Fail(agentFailure);
-        }
-
-        if (shape == InstalledProcessShape.SessionAgentOnly)
-        {
-            return true;
+            return Fail("session-agent-restore-unsupported");
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -334,61 +336,65 @@ internal sealed class DeploymentClientCoordinator(
             return false;
         }
 
-        using ILaunchedDeploymentProcess? tray = launchContext.Launch(
-            InstalledProcessLaunchPlan.Tray(paths));
-        if (tray is null
-            || !await tray.RemainsAliveAsync(SessionAgentSurvivalWindow)
-                .ConfigureAwait(false))
+        string launchFailure = agentOnly ? "session-agent-relaunch-failed" : "tray-relaunch-failed";
+        using ILaunchedDeploymentProcess? launched = launchContext.Launch(agentOnly
+            ? InstalledProcessLaunchPlan.SessionAgent(paths)
+            : InstalledProcessLaunchPlan.Tray(paths));
+        if (launched is null
+            || !await launched.RemainsAliveAsync(StartupSurvivalWindow).ConfigureAwait(false))
         {
-            return Fail("tray-relaunch-failed");
+            return Fail(launchFailure);
         }
 
         string? failure = await WaitForStartupInventoryAsync(
-            paths, sessionAgent, tray, cancellationToken).ConfigureAwait(false);
+            paths, launched, agentOnly, cancellationToken).ConfigureAwait(false);
         return failure is null || Fail(failure);
     }
 
     private async Task<string?> WaitForStartupInventoryAsync(
         InstalledPayloadPaths paths,
-        ILaunchedDeploymentProcess sessionAgent,
-        ILaunchedDeploymentProcess? tray,
+        ILaunchedDeploymentProcess launched,
+        bool agentOnly,
         CancellationToken cancellationToken)
     {
         long started = timeProvider.GetTimestamp();
-        string timeout = tray is null ? "session-agent-inventory-timeout" : "final-inventory-timeout";
-        bool previousInventoryExact = false;
-        while (timeProvider.GetElapsedTime(started) < StartupInventoryTimeout)
+        TimeSpan deadline = agentOnly ? StartupInventoryTimeout : TrayStartupInventoryTimeout;
+        // An Agent the Tray starts has no handle here, so the whole family must
+        // stay exact for the window that a launched process must survive.
+        TimeSpan settle = agentOnly ? TimeSpan.Zero : StartupSurvivalWindow;
+        string timeout = agentOnly ? "session-agent-inventory-timeout" : "final-inventory-timeout";
+        long? exactSince = null;
+        while (timeProvider.GetElapsedTime(started) < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string? failure = GetRelaunchAdmissionFailure(sessionAgent, tray);
+            string? failure = GetRelaunchAdmissionFailure(launched, agentOnly);
             if (failure is not null)
             {
                 return failure;
             }
 
-            // Helper startup can change the census before Tray is launched;
-            // Tray can also briefly create a duplicate Agent. Retry observations
-            // only, retaining the original child and one fixed phase deadline.
+            // Startup and helper launches can change the census. Retry
+            // observations only, retaining the original child and one deadline.
             InstalledProcessInventory observed = inventory.Inspect(paths);
-            bool inventoryExact = tray is null ? observed.HasOnlySessionAgent : observed.HasExactFinalState;
+            bool inventoryExact = agentOnly ? observed.HasOnlySessionAgent : observed.HasExactFinalState;
             cancellationToken.ThrowIfCancellationRequested();
-            failure = GetRelaunchAdmissionFailure(sessionAgent, tray);
+            failure = GetRelaunchAdmissionFailure(launched, agentOnly);
             if (failure is not null)
             {
                 return failure;
             }
-            if (timeProvider.GetElapsedTime(started) >= StartupInventoryTimeout)
+            if (timeProvider.GetElapsedTime(started) >= deadline)
             {
                 return timeout;
             }
 
-            if (inventoryExact && (tray is null || previousInventoryExact))
+            exactSince = inventoryExact ? exactSince ?? timeProvider.GetTimestamp() : null;
+            if (exactSince is long since && timeProvider.GetElapsedTime(since) >= settle)
             {
                 return null;
             }
-            previousInventoryExact = inventoryExact;
 
-            TimeSpan remaining = StartupInventoryTimeout - timeProvider.GetElapsedTime(started);
+            TimeSpan remaining = deadline - timeProvider.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
             {
                 return timeout;
@@ -400,19 +406,30 @@ internal sealed class DeploymentClientCoordinator(
         return timeout;
     }
 
-    private string? GetRelaunchAdmissionFailure(
-        ILaunchedDeploymentProcess sessionAgent,
-        ILaunchedDeploymentProcess? tray)
+    private string? GetRelaunchAdmissionFailure(ILaunchedDeploymentProcess launched, bool agentOnly)
     {
         if (!HasRequiredContext())
         {
             return "client-context-changed";
         }
-        if (sessionAgent.HasExited)
+        return launched.HasExited
+            ? agentOnly ? "session-agent-relaunch-failed" : "tray-relaunch-failed"
+            : null;
+    }
+
+    // Reads which Agent the Tray would start. A selection that cannot be verified
+    // is never treated as the managed installation.
+    private bool TrySelectAgent(ref InstalledPayloadPaths paths)
+    {
+        try
         {
-            return "session-agent-relaunch-failed";
+            paths = paths with { NativeSessionAgentExecutable = selectedAgent?.ReadNativePath(paths) };
+            return true;
         }
-        return tray?.HasExited == true ? "tray-relaunch-failed" : null;
+        catch (SessionAgentUnavailableException)
+        {
+            return Fail("session-agent-selection-unavailable");
+        }
     }
 
     private bool HasRequiredContext() =>

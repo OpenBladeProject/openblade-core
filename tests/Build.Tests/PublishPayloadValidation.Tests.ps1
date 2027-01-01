@@ -149,6 +149,7 @@ function Write-ValidServicePayload {
             'PawnIO-NOTICE.txt',
             'licenses\LibreHardwareMonitor-source.zip',
             'OpenBlade.Platform.dll',
+            'OpenBlade.NativePackages.dll',
             'OpenBlade.FanStop.Core.dll',
             'OpenBlade.FanStop.Guardian.exe',
             'OpenBlade.FanStop.Guardian.dll',
@@ -455,6 +456,12 @@ try {
         -ExpectedError 'missing required session agent file' `
         -CaseName 'A missing required session agent executable'
 
+    $missingReaders = New-TestBundlePair -PermittedRoot $permittedRoot -CaseName 'missing-package-readers' -AssemblySources $assemblySources
+    Remove-Item -LiteralPath (Join-Path $missingReaders.Payload 'OpenBlade.NativePackages.dll')
+    Assert-RejectedAndPreserved -PermittedRoot $permittedRoot -StagingBundle $missingReaders.StagingBundle `
+        -ExistingBundle $missingReaders.ExistingBundle -ExpectedError 'missing required .*OpenBlade\.NativePackages\.dll' `
+        -CaseName 'Missing native package readers'
+
     $staleInputAgent = New-TestBundlePair `
         -PermittedRoot $permittedRoot `
         -CaseName 'stale-input-agent' `
@@ -497,7 +504,7 @@ try {
         Join-Path $footprintPayload 'Microsoft.Windows.ApplicationModel.Resources.dll') `
         -Value 'runtime resource loader' -NoNewline
     [xml]$buildProperties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props')
-    $runtimeVersion = [string]$buildProperties.Project.PropertyGroup.OpenBladeMinimumDotNetRuntimeVersion
+    $runtimeVersion = [string]$buildProperties.SelectSingleNode('/Project/PropertyGroup/OpenBladeMinimumDotNetRuntimeVersion').InnerText
     foreach ($application in @('OpenBlade.Service', 'OpenBlade.FanStop.Guardian', 'OpenBlade.CpuTemperature', 'OpenBlade.SessionAgent', 'OpenBlade.Tray')) {
         $frameworks = @([ordered]@{ name = 'Microsoft.NETCore.App'; version = $runtimeVersion })
         if ($application -eq 'OpenBlade.Tray') {
@@ -536,7 +543,8 @@ try {
     }
     Assert-ProductionBundleFootprint -Bundle $footprint
 
-    foreach ($toolName in @('openblade-discovery.exe', 'openblade-status-cli.exe')) {
+    $developerTools = @('openblade-discovery.exe', 'openblade-rust-session-agent.exe', 'openblade-status-cli.exe')
+    foreach ($toolName in $developerTools) {
         $toolFile = Join-Path $footprintPayload $toolName
         Set-Content -LiteralPath $toolFile -Value 'developer tool' -NoNewline
         $toolRejected = $false

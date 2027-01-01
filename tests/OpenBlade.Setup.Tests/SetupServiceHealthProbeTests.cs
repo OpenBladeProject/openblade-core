@@ -48,7 +48,7 @@ public sealed class SetupServiceHealthProbeTests
             Assert.Equal(request, await IpcMessageCodec.ReadRequestAsync(listener, testDeadline.Token));
             await IpcMessageCodec.WriteServerFrameAsync(
                 listener,
-                new ServiceResponse(OpenBladeIpc.ProtocolVersion, request.RequestId, true, null, CreateStatus(), null),
+                CreateStatusResponse(request),
                 testDeadline.Token);
             await verification;
             AssertStage(timing.RequestWrite.Header, succeeded: true);
@@ -185,6 +185,41 @@ public sealed class SetupServiceHealthProbeTests
         Assert.Equal("Service health response ID does not match the request.", error.Message);
     }
 
+    // Every other reason is one of a Service that has the laptop, and an update
+    // must not be rolled back over it.
+    [Theory]
+    [InlineData(ControlsOffReason.None)]
+    [InlineData(ControlsOffReason.FansNotReturned)]
+    [InlineData(ControlsOffReason.TakeoverRefused)]
+    [InlineData(ControlsOffReason.TakeoverRecordsUnavailable)]
+    public async Task SetupHealthCheck_RefusesAServiceThatDidNotTakeOverTheLaptop(ControlsOffReason reason)
+    {
+        GetStatusRequest request = new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
+        ServiceResponse answer = CreateStatusResponse(request);
+        int connections = 0;
+        var probe = new SetupServiceHealthProbe(async token =>
+        {
+            connections++;
+            var response = new MemoryStream();
+            await IpcMessageCodec.WriteServerFrameAsync(response, answer with { Status = answer.Status! with { ControlsOffReason = reason } }, token);
+            response.Position = 0;
+            return new TestDuplexStream(response);
+        }, () => request);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(healthProbe: probe);
+
+        Exception? failure = await Record.ExceptionAsync(() => platform.VerifyServiceHealthAsync(CancellationToken.None));
+
+        string? expected = reason switch
+        {
+            ControlsOffReason.TakeoverRefused => new SetupServiceBlockedException(recordsUnconfirmed: true).Message,
+            ControlsOffReason.TakeoverRecordsUnavailable => new SetupServiceBlockedException().Message,
+            _ => null,
+        };
+        Assert.Equal(expected, failure?.Message);
+        Assert.True(failure is null or SetupServiceBlockedException);
+        Assert.Equal(1, connections);
+    }
+
     [Fact]
     public async Task SetupHealthCheck_RejectsIncompatibleResponseWithoutReconnect()
     {
@@ -221,6 +256,9 @@ public sealed class SetupServiceHealthProbeTests
         Assert.Equal(canceledAtExit, stage.CanceledAtExit);
     }
 
+    internal static ServiceResponse CreateStatusResponse(GetStatusRequest request) =>
+        new(OpenBladeIpc.ProtocolVersion, request.RequestId, true, null, CreateStatus(), null);
+
     private static ServiceStatusSnapshot CreateStatus()
     {
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
@@ -250,12 +288,18 @@ public sealed class SetupServiceHealthProbeTests
             ServiceVersion: "0.1.0-test");
     }
 
-    private sealed class TestDuplexStream(
+    internal sealed class TestDuplexStream(
         Stream response, int? stallAfterWrittenBytes = null, TaskCompletionSource? pending = null) : Stream
     {
         private readonly MemoryStream written = new();
 
         public long BytesWritten => written.Length;
+
+        public Task<ServiceRequest> ReadWrittenRequestAsync(CancellationToken cancellationToken)
+        {
+            written.Position = 0;
+            return IpcMessageCodec.ReadRequestAsync(written, cancellationToken);
+        }
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => true;

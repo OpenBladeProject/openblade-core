@@ -89,7 +89,13 @@ jobs:
           $plan = Get-OpenBladeCiPlan `
             -ChangedPath $changedPaths `
             -ForceFull:$forceFull
-          $planJson = $plan | ConvertTo-Json -Depth 8 -Compress
+          # No downstream lane reads the changed paths, and a long branch's
+          # list alone can exceed Linux's 128 KiB limit for one environment
+          # variable, which keeps pwsh from starting in the build request
+          # check. The step summary below still lists them.
+          $planJson = $plan |
+            Select-Object -Property * -ExcludeProperty ChangedPaths |
+            ConvertTo-Json -Depth 8 -Compress
           $runQuality = @($plan.QualityProjects).Count -gt 0
           $runContracts = @($plan.ContractTests).Count -gt 0
           $runComponentPublish = @($plan.PublishProjects).Count -gt 0 -and

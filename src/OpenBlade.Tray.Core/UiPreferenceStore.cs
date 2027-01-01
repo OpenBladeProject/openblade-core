@@ -200,7 +200,7 @@ public sealed class UiPreferenceStore
 {
     internal const int MaximumFileSizeBytes = 1024 * 1024;
 
-    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
         Converters =
         {

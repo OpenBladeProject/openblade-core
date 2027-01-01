@@ -32,6 +32,14 @@ public sealed class SetupProcessOperationsTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
     }
 
+    // The Service records this about itself, so both reads have to agree.
+    [Fact]
+    public void NativeStartTime_IsWhatTheProcessItselfRecords()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        Assert.Equal(self.StartTime.ToUniversalTime().Ticks, WindowsSetupProcessNativeOperations.Instance.StartTimeUtc(self.SafeHandle).Ticks);
+    }
+
     [Fact]
     public async Task IdentityAndExit_UseOneLeastPrivilegeRetainedObject()
     {
@@ -41,10 +49,12 @@ public sealed class SetupProcessOperationsTests
         // Tray/guardian callers read the image without a prior retain call.
         Assert.Equal(@"C:\Installed\OpenBlade.Service.exe", process.ExecutablePath);
         Assert.True(process.TryRetainLifetime());
+        Assert.Equal(native.Started, process.StartTimeUtc);
         await process.WaitForExitAsync(CancellationToken.None);
         native.Exited = true;
         Assert.False(process.TryRetainLifetime());
         Assert.Null(process.ExecutablePath);
+        Assert.Null(process.StartTimeUtc);
         await process.WaitForExitAsync(CancellationToken.None);
         Assert.Equal(1, native.Opens);
         Assert.Equal(1, native.Waits);
@@ -98,6 +108,7 @@ public sealed class SetupProcessOperationsTests
         internal int Opens { get; private set; }
         internal uint RequestedAccess { get; private set; }
         internal int Waits { get; private set; }
+        internal DateTime Started { get; } = new(2026, 12, 23, 1, 2, 3, DateTimeKind.Utc);
         internal bool Exited { get; set; }
         internal bool GoneOnOpen { get; set; }
         internal Exception? OpenFailure { get; init; }
@@ -117,6 +128,7 @@ public sealed class SetupProcessOperationsTests
             if (ImageFailure is not null) { throw ImageFailure; }
             return @"C:\Installed\OpenBlade.Service.exe";
         }
+        public DateTime StartTimeUtc(SafeProcessHandle handle) { Assert.Same(Handle, handle); return Started; }
         public Task WaitForExitAsync(SafeProcessHandle handle, CancellationToken cancellationToken)
         {
             Assert.Same(Handle, handle);

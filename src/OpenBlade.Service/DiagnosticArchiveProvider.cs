@@ -321,7 +321,7 @@ public sealed class WindowsDiagnosticMetadataSource : IDiagnosticMetadataSource
 
 public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
 {
-    private readonly IServiceControlRuntime runtime;
+    private readonly IServiceDiagnosticState runtime;
     private readonly DiagnosticHistory history;
     private readonly IDiagnosticMetadataSource metadataSource;
     private readonly FirmwareQueryDiagnostics queryDiagnostics;
@@ -343,7 +343,7 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
     }
 
     internal DiagnosticArchiveProvider(
-        IServiceControlRuntime runtime,
+        IServiceDiagnosticState runtime,
         DiagnosticHistory history,
         IDiagnosticMetadataSource metadataSource,
         FirmwareQueryDiagnostics queryDiagnostics,
@@ -643,6 +643,7 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
             ["status.revision"] = status.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["status.deviceVerified"] = status.DeviceVerified.ToString(),
             ["status.writesBlocked"] = status.WritesBlocked.ToString(),
+            ["status.controlsOffReason"] = status.ControlsOffReason.ToString(),
             ["status.hyperBoostRestorePending"] =
                 status.HyperBoostRestorePending.ToString(),
             ["status.potentialControllers"] = string.Join(", ", status.PotentialControllers),

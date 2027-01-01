@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Security.Principal;
 using OpenBlade.Contracts;
 
 namespace OpenBlade.Setup;
@@ -11,13 +12,21 @@ public interface ISetupServiceHealthProbe
         => VerifyAsync(cancellationToken);
 }
 
+// The Service runs and answers, but only to say that it did not take over the
+// laptop. An install that ends there did not work, so this is a failed check. It
+// is no IOException, which the check would repeat: asking again changes nothing.
+// Only the Service's own answer can say that it is about the records.
+internal sealed class SetupServiceBlockedException(bool recordsUnconfirmed = false) : InvalidOperationException(recordsUnconfirmed
+    ? SetupStrings.Get("OpenBlade cannot control this laptop, because the records that another version of OpenBlade left on this computer could not be confirmed. Install the newest version of OpenBlade. If this is already the newest version, report a problem on GitHub and attach the setup log.")
+    : SetupStrings.Get("OpenBlade cannot control this laptop, because it could not check its records on this computer. Restart the computer, then run this installer again. If this happens again, report a problem on GitHub and attach the setup log."));
+
 public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
 {
     private readonly Func<CancellationToken, ValueTask<Stream>> connectAsync;
     private readonly Func<GetStatusRequest> createRequest;
 
     public SetupServiceHealthProbe()
-        : this(ConnectAsync, () => new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()))
+        : this(token => ConnectAsync(TokenImpersonationLevel.None, token), CreateStatusRequest)
     {
     }
 
@@ -29,6 +38,12 @@ public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
         this.createRequest = createRequest ?? throw new ArgumentNullException(nameof(createRequest));
     }
 
+    internal static SetupServiceHealthProbe CreateCandidate()
+        => new(token => ConnectAsync(TokenImpersonationLevel.Identification, token), CreateStatusRequest);
+
+    private static GetStatusRequest CreateStatusRequest()
+        => new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
+
     public Task VerifyAsync(CancellationToken cancellationToken)
         => VerifyAsync(cancellationToken, timing: null);
 
@@ -39,8 +54,14 @@ public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
 
     internal async Task VerifyAsync(
         CancellationToken cancellationToken,
-        SetupServiceHealthTiming? timing)
+        SetupServiceHealthTiming? timing,
+        SetupCandidateServiceVerification? candidate = null)
     {
+        if (candidate is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         if (timing is not null)
         {
             timing.StagesObserved = true;
@@ -53,7 +74,20 @@ public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
             timing?.Connect.End(cancellationToken, succeeded: true);
             try
             {
+                if (candidate is not null)
+                {
+                    candidate.VerifyPeer(connection);
+                    await candidate.VerifyLaunchAsync(cancellationToken);
+                }
+
                 await VerifyConnectionAsync(connection, request, cancellationToken, timing);
+
+                // Keep the original client handle through the final checks.
+                if (candidate is not null)
+                {
+                    candidate.VerifyPeer(connection);
+                    await candidate.VerifyLaunchAsync(cancellationToken);
+                }
             }
             finally
             {
@@ -99,15 +133,20 @@ public sealed class SetupServiceHealthProbe : ISetupServiceHealthProbe
         {
             throw new InvalidDataException("Service health check did not return a status snapshot.");
         }
+
+        if (response.Status.ControlsOffReason is ControlsOffReason.TakeoverRefused or ControlsOffReason.TakeoverRecordsUnavailable)
+        { throw new SetupServiceBlockedException(response.Status.ControlsOffReason == ControlsOffReason.TakeoverRefused); }
     }
 
-    private static async ValueTask<Stream> ConnectAsync(CancellationToken cancellationToken)
+    private static async ValueTask<Stream> ConnectAsync(
+        TokenImpersonationLevel impersonationLevel, CancellationToken cancellationToken)
     {
         var pipe = new NamedPipeClientStream(
             ".",
             OpenBladeIpc.PipeName,
             PipeDirection.InOut,
-            PipeOptions.Asynchronous);
+            PipeOptions.Asynchronous,
+            impersonationLevel);
         try
         {
             await pipe.ConnectAsync(cancellationToken);

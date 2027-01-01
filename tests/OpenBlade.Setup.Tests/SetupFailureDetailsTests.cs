@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
+using OpenBlade.NativeCustody;
 using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
@@ -49,6 +51,112 @@ public sealed class SetupFailureDetailsTests
         Assert.Equal("Cannot copy; File locked", failure.Arguments[2]);
         Assert.Equal("inner transaction; Staging cleanup failed; outer transaction; Service rollback denied", failure.Arguments[3]);
         Assert.DoesNotContain("rollback", failure.Arguments[2], StringComparison.Ordinal);
+    }
+
+    // The sentence that says what to do comes last, so it must not be cut.
+    [Theory]
+    [InlineData("en-US", true)]
+    [InlineData("ru-RU", true)]
+    [InlineData("zh-CN", true)]
+    [InlineData("qps-ploc", true)]
+    [InlineData("en-US", false)]
+    [InlineData("ru-RU", false)]
+    [InlineData("zh-CN", false)]
+    [InlineData("qps-ploc", false)]
+    public void ABlockedServiceIsReportedWithTheNextStep(string culture, bool recordsUnconfirmed)
+    {
+        CultureInfo before = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            var blocked = new SetupServiceBlockedException(recordsUnconfirmed);
+
+            SetupProgressEvent failure = SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.InstallService), blocked);
+
+            Assert.Equal(blocked.Message, failure.Arguments[2]);
+            Assert.Equal(culture == "en-US", blocked.Message.EndsWith("report a problem on GitHub and attach the setup log.", StringComparison.Ordinal));
+            Assert.Equal(culture == "en-US" && recordsUnconfirmed, blocked.Message.Contains("another version", StringComparison.Ordinal));
+            Assert.Equal(culture == "en-US" && !recordsUnconfirmed, blocked.Message.Contains("Restart the computer", StringComparison.Ordinal));
+        }
+        finally { CultureInfo.CurrentUICulture = before; }
+    }
+
+    [Theory]
+    [InlineData(true, "")]
+    [InlineData(false, " and left stopped, as it was before")]
+    public void RestoredPreviousVersion_SaysSoOnceWithItsReason(bool running, string state)
+    {
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.CopyFile, "payload.dll"),
+            new SetupPreviousVersionRestoredException(new IOException("File locked"), running));
+
+        Assert.Equal($"Setup did not finish. The previous version of OpenBlade was restored{state}. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal("", failure.Arguments[3]);
+    }
+
+    [Fact]
+    public void IncompleteRestoration_ShowsTheNextStepFirst()
+    {
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.CopyFile, "payload.dll"),
+            new SetupRestoreIncompleteException(new IOException("File locked"),
+                [new TimeoutException("Out of time"), new TimeoutException("Out of time"), new IOException("Service failed")]));
+
+        Assert.Equal("Setup did not finish and could not put everything back. Restart the computer, then run Setup again. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal("Out of time; Service failed", failure.Arguments[3]);
+    }
+
+    // The next step or the reason would otherwise break off in the middle.
+    [Fact]
+    public void WrapperThatQuotesItsCause_IsShownWholeAndOnce()
+    {
+        var cause = new IOException("Fan Stop has not finished. " + new string('x', 180));
+        string text = new string('a', 230) + " Reason: " + cause.Message;
+        foreach (Exception inner in (Exception[])[cause, new AggregateException(cause, new IOException("The marker is locked"))])
+        {
+            SetupProgressEvent failure = SetupFailureDetails.Create(
+                SetupProgressEvent.Create(SetupProgressCode.RemoveService), new InvalidOperationException(text, inner));
+
+            Assert.StartsWith(text, failure.Arguments[2], StringComparison.Ordinal);
+            Assert.Equal(inner == cause, failure.Arguments[2] == text);
+        }
+    }
+
+    // The graphical installer shows this argument. Another message is cut after
+    // 240 characters, which is in the middle of the next step in Russian.
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("ru-RU")]
+    [InlineData("zh-CN")]
+    [InlineData("qps-ploc")]
+    public void NativeRecordRefusals_ReachTheInstallerWhole(string cultureName)
+    {
+        using CultureScope culture = new(cultureName);
+        foreach (string english in (string[])[
+            "Setup could not check the records of another OpenBlade version, because a program is using them. Nothing was changed. Run this installer again. If this happens again, restart the computer and try again.",
+            "This installer's version of OpenBlade cannot start on this computer, because a later version was not removed completely. Nothing was changed. Run the installer of the later version again.",
+            "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub and attach the setup log.",
+            "This version of OpenBlade cannot start on this computer, because it cannot read the records that another version left here. Nothing was changed. Install the newest OpenBlade version. If this is already the newest version, report a problem on GitHub."])
+        {
+            string text = SetupStrings.Get(english);
+            Assert.Equal(cultureName == "en-US", text == english);
+            Assert.Equal(text, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new SetupNativeRecordsRefusedException(text)).Arguments[2]);
+        }
+        string deleted = SetupStrings.Format(WindowsNativeEpochFiles.StoreIsBeingDeletedText, @"C:\ProgramData\OpenBlade.NativeEpochs");
+        Assert.Equal(cultureName == "en-US", deleted == WindowsNativeEpochFiles.StoreIsBeingDeleted(@"C:\ProgramData\OpenBlade.NativeEpochs").Message);
+        Assert.Equal(deleted, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.PrepareSetup), new InvalidOperationException(deleted)).Arguments[2]);
+    }
+
+    [Fact]
+    public void ClosedNativeRecords_KeepTheWholeNextStep()
+    {
+        var closed = new SetupNativeRecordsClosedException();
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.StopServiceForReplacement), closed);
+
+        Assert.Equal(closed.Message, failure.Arguments[2]);
+        Assert.EndsWith("Run the previous version's installer, then run this installer again.", failure.Arguments[2], StringComparison.Ordinal);
+        Assert.Equal("", failure.Arguments[3]);
     }
 
     [Fact]

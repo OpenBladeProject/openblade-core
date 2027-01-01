@@ -250,7 +250,7 @@ internal sealed partial class ExperimentalBladeFactory : IProductionBatteryPortF
     public DiagnosticExperimentalSupport GetDiagnostics() =>
         modelSelected ? policy.Snapshot() : DiagnosticExperimentalSupport.NotDetected;
 
-    public static ExperimentalBladeFactory? CreateForCurrentHost(Func<PowerSource> capturePowerSource)
+    public static ExperimentalBladeFactory? CreateForCurrentHost(Func<PowerSource> capturePowerSource, MailboxLifetime? lifetime = null)
     {
         ArgumentNullException.ThrowIfNull(capturePowerSource);
         IReadOnlyList<ExperimentalBladeModel> models = ExperimentalBladeModels.FindCurrentHost();
@@ -259,7 +259,7 @@ internal sealed partial class ExperimentalBladeFactory : IProductionBatteryPortF
             return null;
         }
         var registry = new WindowsRegistryValueSource();
-        var native = new WindowsHidNative();
+        var native = new WindowsHidNative(lifetime);
         return new(models,
             ExperimentalBladeModels.CreateIdentity(models[0], registry,
                 new RuntimeWindowsPlatformEvidenceSource(registry)), native,

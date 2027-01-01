@@ -1,0 +1,1161 @@
+{
+  "comment": "Recorded by ThxAudioApplicationProfileCatalogNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_CATALOG_VECTORS set to this directory. profiles lists every ThxAudioApplicationProfileCatalog row in ordinal executable-name order with its immersive and competitive native preset IDs (null when the mode has none).",
+  "maximumProfiles": 256,
+  "profiles": [
+    {
+      "executableName": "acshadows.exe",
+      "immersivePresetId": "AssassinsCreedShadows_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "acvalhalla.exe",
+      "immersivePresetId": "AssassinsCreedValhalla_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "acvalhalla_plus.exe",
+      "immersivePresetId": "AssassinsCreedValhalla_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "apex.exe",
+      "immersivePresetId": "ApexLegends_imm",
+      "competitivePresetId": "ApexLegends_cmm"
+    },
+    {
+      "executableName": "apk2-win64-shipping.exe",
+      "immersivePresetId": "DemonSlayerChronicles2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "apk2.exe",
+      "immersivePresetId": "DemonSlayerChronicles2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "armoredcore6.exe",
+      "immersivePresetId": "ArmoredCoreVIFiresRubicon_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "assettocorsaevo.exe",
+      "immersivePresetId": "AssettoCorsaEVO_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "atelier_yumia.exe",
+      "immersivePresetId": "AtelierYumia_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "atomfall.exe",
+      "immersivePresetId": "Atomfall_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "atomfall_dx12.exe",
+      "immersivePresetId": "Atomfall_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "avengers.exe",
+      "immersivePresetId": "Avengers_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "avowed-win64-shipping.exe",
+      "immersivePresetId": "Avowed_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "avowed.exe",
+      "immersivePresetId": "Avowed_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "b1-win64-shipping.exe",
+      "immersivePresetId": "BlackMythWukong_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "b1.exe",
+      "immersivePresetId": "BlackMythWukong_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "back4blood.exe",
+      "immersivePresetId": "Back4Blood_imm",
+      "competitivePresetId": "Back4Blood_cmm"
+    },
+    {
+      "executableName": "bbq-win64-shipping.exe",
+      "immersivePresetId": "TheFirstBerserkerKhazan_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "benchmark.exe",
+      "immersivePresetId": "MetroExodus_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "bf1.exe",
+      "immersivePresetId": "Battlefield2042_imm",
+      "competitivePresetId": "CallofDutyBlackOpsColdWar_cmm"
+    },
+    {
+      "executableName": "bf1trial.exe",
+      "immersivePresetId": "Battlefield2042_imm",
+      "competitivePresetId": "CallofDutyBlackOpsColdWar_cmm"
+    },
+    {
+      "executableName": "bf2042.exe",
+      "immersivePresetId": "Battlefield2042_imm",
+      "competitivePresetId": "Battlefield2042_cmm"
+    },
+    {
+      "executableName": "bf6.exe",
+      "immersivePresetId": "Battlefield6_imm",
+      "competitivePresetId": "Battlefield6_cmm"
+    },
+    {
+      "executableName": "bfbc2game.exe",
+      "immersivePresetId": "Battlefield2042_imm",
+      "competitivePresetId": "CallofDutyBlackOpsColdWar_cmm"
+    },
+    {
+      "executableName": "bfv.exe",
+      "immersivePresetId": "Battlefield2042_imm",
+      "competitivePresetId": "CallofDutyBlackOpsColdWar_cmm"
+    },
+    {
+      "executableName": "bfvtrial.exe",
+      "immersivePresetId": "Battlefield2042_imm",
+      "competitivePresetId": "CallofDutyBlackOpsColdWar_cmm"
+    },
+    {
+      "executableName": "bg3.exe",
+      "immersivePresetId": "BaldurGate3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "bg3_dx11.exe",
+      "immersivePresetId": "BaldurGate3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "blackops4.exe",
+      "immersivePresetId": "CallofDutyWarzone_imm",
+      "competitivePresetId": "CallofDutyWarzone_cmm"
+    },
+    {
+      "executableName": "blackopscoldwar.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "CallofDutyBlackOpsColdWar_cmm"
+    },
+    {
+      "executableName": "bladesoffire.exe",
+      "immersivePresetId": "BladesOfFire_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "borderlands4.exe",
+      "immersivePresetId": "Borderlands4_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "cfhd-the10thzone.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "CrossfireHD_cmm"
+    },
+    {
+      "executableName": "cfhd-thetenthzone.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "CrossfireHD_cmm"
+    },
+    {
+      "executableName": "chernobylgame-win64-shipping.exe",
+      "immersivePresetId": "Chernobylite_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "civ7-win64_vulkan_finalrelease.exe",
+      "immersivePresetId": "SidMeierCivilization7_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "civ7_win64_dx12_finalrelease.exe",
+      "immersivePresetId": "SidMeierCivilization7_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "client-win64-shipping.exe",
+      "immersivePresetId": "WutheringWaves_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "cod.exe",
+      "immersivePresetId": "COD_BlackOps6_imm",
+      "competitivePresetId": "COD_BlackOps6_cmm"
+    },
+    {
+      "executableName": "cronos-win64-shipping.exe",
+      "immersivePresetId": "CronosTheNewDawn_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "cronos.exe",
+      "immersivePresetId": "CronosTheNewDawn_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "crossfire.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "CrossfireHD_cmm"
+    },
+    {
+      "executableName": "crowfallclient.exe",
+      "immersivePresetId": "Crowfall_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "cs2.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "CSGO2_cmm"
+    },
+    {
+      "executableName": "csgo.exe",
+      "immersivePresetId": "CSGO_imm",
+      "competitivePresetId": "CSGO_cmm"
+    },
+    {
+      "executableName": "cyberpunk2077.exe",
+      "immersivePresetId": "Cyberpunk2077_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "deadbydaylight.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "DeadbyDaylight_cmm"
+    },
+    {
+      "executableName": "deltaforceclient-win64-shipping.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "DeltaForce_cmm"
+    },
+    {
+      "executableName": "destiny2.exe",
+      "immersivePresetId": "Destiny2_imm",
+      "competitivePresetId": "Destiny2_cmm"
+    },
+    {
+      "executableName": "diablo iv launcher.exe",
+      "immersivePresetId": "Diablo4_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "diablo iv.exe",
+      "immersivePresetId": "Diablo4_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "discovery.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "TheFinals_cmm"
+    },
+    {
+      "executableName": "doometernalx64vk.exe",
+      "immersivePresetId": "DoomEternal_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "doomthedarkages.exe",
+      "immersivePresetId": "DoomTheDarkAges_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "dunesandbox-win64-shipping.exe",
+      "immersivePresetId": "DuneAwakening_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "dunesandbox.exe",
+      "immersivePresetId": "DuneAwakening_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "dunesandbox_be.exe",
+      "immersivePresetId": "DuneAwakening_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "dworigin.exe",
+      "immersivePresetId": "DynastyWarriorsOrigins_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "dworigins.exe",
+      "immersivePresetId": "DynastyWarriorsOrigins_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "dyinglightgame_x64_rwdi.exe",
+      "immersivePresetId": "DyingLight2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "eaanticheat.gameservicelauncher.exe",
+      "immersivePresetId": "F12025_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "eldenring.exe",
+      "immersivePresetId": "EldenRing_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "escapefromtarkov.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "EscapefromTarkov_cmm"
+    },
+    {
+      "executableName": "escapefromtarkov_be.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "EscapefromTarkov_cmm"
+    },
+    {
+      "executableName": "expedition33_steam.exe",
+      "immersivePresetId": "ClairObscurExpedition33_imm",
+      "competitivePresetId": "ClairObscurExpedition33_cmm"
+    },
+    {
+      "executableName": "f1_24.exe",
+      "immersivePresetId": "F12024_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "f1_25.exe",
+      "immersivePresetId": "F12025_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "farcry6.exe",
+      "immersivePresetId": "FarCry6_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "fbcfirebreak.exe",
+      "immersivePresetId": "FBCFirebreak_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "ffxiv.exe",
+      "immersivePresetId": "FinalFantasyXIV_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "ffxiv_dx11.exe",
+      "immersivePresetId": "FinalFantasyXIV_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "ffxvi.exe",
+      "immersivePresetId": "FinalFantasyXVI_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "ffxvi_demo.exe",
+      "immersivePresetId": "FinalFantasyXVI_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "flightsimulator.exe",
+      "immersivePresetId": "MicrosoftFlightSimulator_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "flightsimulator2024.exe",
+      "immersivePresetId": "MicrosoftFlightSimulator2024_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "forzahorizon5.exe",
+      "immersivePresetId": "ForzaHorizon5_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "frostpunk2-win64-shipping.exe",
+      "immersivePresetId": "Frostpunk2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "frostpunk2.exe",
+      "immersivePresetId": "Frostpunk2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "genshinimpact.exe",
+      "immersivePresetId": "GenshinImpact_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "gow.exe",
+      "immersivePresetId": "GodofWar_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "gowde-steam.exe",
+      "immersivePresetId": "GearsofWarReloaded_imm",
+      "competitivePresetId": "GearsofWarReloaded_cmm"
+    },
+    {
+      "executableName": "gta5.exe",
+      "immersivePresetId": "GrandTheftAutoV_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "haloinfinite.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "HaloInfinite_cmm"
+    },
+    {
+      "executableName": "hellblade2-win64-shipping.exe",
+      "immersivePresetId": "Hellblade2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hellblade2.exe",
+      "immersivePresetId": "Hellblade2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "helldivers2.exe",
+      "immersivePresetId": "HellDivers2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hellisus-win64-shipping.exe",
+      "immersivePresetId": "HellIsUs_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hellisus.exe",
+      "immersivePresetId": "HellIsUs_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hitman3.exe",
+      "immersivePresetId": "HitmanIII_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hlvr.exe",
+      "immersivePresetId": "HalfLifeAlyx_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hogwartslegacy.exe",
+      "immersivePresetId": "HogwartsLegacy_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "hunt.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "HuntShowdown_cmm"
+    },
+    {
+      "executableName": "huntgame.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "HuntShowdown_cmm"
+    },
+    {
+      "executableName": "hyperscape.exe",
+      "immersivePresetId": "Hyperscape_imm",
+      "competitivePresetId": "Hyperscape_cmm"
+    },
+    {
+      "executableName": "hyperscape_be.exe",
+      "immersivePresetId": "Hyperscape_imm",
+      "competitivePresetId": "Hyperscape_cmm"
+    },
+    {
+      "executableName": "icarus.exe",
+      "immersivePresetId": "Icarus_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "indianaepicgamestore-win64-shipping.exe",
+      "immersivePresetId": "OuterWorlds_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "inzoi-win64-shipping.exe",
+      "immersivePresetId": "inZOI_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "inzoi.exe",
+      "immersivePresetId": "inZOI_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "iracingsim64dx11.exe",
+      "immersivePresetId": "iRacing_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "iracingui.exe",
+      "immersivePresetId": "iRacing_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "iw3mp.exe",
+      "immersivePresetId": "CallofDutyWarzone_imm",
+      "competitivePresetId": "CallofDutyWarzone_cmm"
+    },
+    {
+      "executableName": "iw3sp.exe",
+      "immersivePresetId": "CallofDutyWarzone_imm",
+      "competitivePresetId": "CallofDutyWarzone_cmm"
+    },
+    {
+      "executableName": "kingdomcome.exe",
+      "immersivePresetId": "KingdomComeDeliverance2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "knockoutcity.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "KnockoutCity_cmm"
+    },
+    {
+      "executableName": "kz.exe",
+      "immersivePresetId": "TheFirstBerserkerKhazan_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "launch rfactor.exe",
+      "immersivePresetId": "rFactor2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "launch_gowde.exe",
+      "immersivePresetId": "GearsofWarReloaded_imm",
+      "competitivePresetId": "GearsofWarReloaded_cmm"
+    },
+    {
+      "executableName": "launcher.exe",
+      "immersivePresetId": "HitmanIII_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "launcherbe.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "XDefiant_cmm"
+    },
+    {
+      "executableName": "le mans ultimate.exe",
+      "immersivePresetId": "LeMansUltimate_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "league of legends.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "LeagueofLegends_cmm"
+    },
+    {
+      "executableName": "leagueclientux.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "LeagueofLegends_cmm"
+    },
+    {
+      "executableName": "leagueclientuxrender.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "LeagueofLegends_cmm"
+    },
+    {
+      "executableName": "likeadragonishin-win64-shipping.exe",
+      "immersivePresetId": "YakuzaLikeaDragon_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "likeadragonpirates.exe",
+      "immersivePresetId": "LikeaDragonPirateYakuzainHawaii_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "m1-win64-shipping.exe",
+      "immersivePresetId": "TheFirstDescendant_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "madden26.exe",
+      "immersivePresetId": "MaddenNFL26_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "marvel-win64-shipping.exe",
+      "immersivePresetId": "MarvelRivals_imm",
+      "competitivePresetId": "MarvelRivals_cmm"
+    },
+    {
+      "executableName": "marvelrivals_launcher.exe",
+      "immersivePresetId": "MarvelRivals_imm",
+      "competitivePresetId": "MarvelRivals_cmm"
+    },
+    {
+      "executableName": "mechabreak.exe",
+      "immersivePresetId": "MechaBreak_imm",
+      "competitivePresetId": "MechaBreak_cmm"
+    },
+    {
+      "executableName": "mechwarrior-win64-shipping.exe",
+      "immersivePresetId": "MechWarrior5Mercenaries_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "metroexodus.exe",
+      "immersivePresetId": "MetroExodus_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "mgsdelta-win64-shipping.exe",
+      "immersivePresetId": "MetalGearSolidSnakeEater_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "mgsdelta.exe",
+      "immersivePresetId": "MetalGearSolidSnakeEater_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "milesmorales.exe",
+      "immersivePresetId": "SpiderManMilesMorales_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "mindseye-win64-shipping.exe",
+      "immersivePresetId": "MindsEye_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "mindseye.exe",
+      "immersivePresetId": "MindsEye_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "minecraft.exe",
+      "immersivePresetId": "Minecraft_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "minecraftlauncher.exe",
+      "immersivePresetId": "Minecraft_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "mk12.exe",
+      "immersivePresetId": "MortalKombat1_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "modernwarfare.exe",
+      "immersivePresetId": "CallofDutyWarzone_imm",
+      "competitivePresetId": "CallofDutyWarzone_cmm"
+    },
+    {
+      "executableName": "monsterhunterrise.exe",
+      "immersivePresetId": "MonsterHunterRiseSunbreak_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "monsterhunterwilds.exe",
+      "immersivePresetId": "MonsterHunterWilds_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "monsterhunterworld.exe",
+      "immersivePresetId": "MonsterHunterWorld_imm",
+      "competitivePresetId": "MonsterHunterWorld_cmm"
+    },
+    {
+      "executableName": "motogp21-win64-shipping.exe",
+      "immersivePresetId": "MotoGP21_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "narakabladepoint.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "NarakaBladepoint_cmm"
+    },
+    {
+      "executableName": "nightfallclient-win64-shipping.exe",
+      "immersivePresetId": "KillingFloor3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "nightreign.exe",
+      "immersivePresetId": "EldenRingNightreign_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "oblivionremastered-win64-shipping.exe",
+      "immersivePresetId": "TheElderScrollsIVOblivionRemastered_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "oblivionremastered.exe",
+      "immersivePresetId": "TheElderScrollsIVOblivionRemastered_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "outlaws.exe",
+      "immersivePresetId": "StarwarsOutlaws_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "outlaws_plus.exe",
+      "immersivePresetId": "StarwarsOutlaws_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "outriders-win64-shipping.exe",
+      "immersivePresetId": "Outriders_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "overwatch.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "Overwatch2_cmm"
+    },
+    {
+      "executableName": "palworld-win64-shipping.exe",
+      "immersivePresetId": "Palworld_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "pathofexile.exe",
+      "immersivePresetId": "PathofExile2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "pathofexile_x64steam.exe",
+      "immersivePresetId": "PathofExile_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "pathofexilesteam.exe",
+      "immersivePresetId": "PathofExile2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "payday3client-win64-shipping.exe",
+      "immersivePresetId": "Payday3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "payday3client.exe",
+      "immersivePresetId": "Payday3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "pcars3.exe",
+      "immersivePresetId": "ProjectCARS3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "peak.exe",
+      "immersivePresetId": "PEAK_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "phasmophobia.exe",
+      "immersivePresetId": "Phasmaphobia_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "playrdr2.exe",
+      "immersivePresetId": "RedDeadRedemption2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "project_plague-win64-shipping.exe",
+      "immersivePresetId": "WuchangFallenFeathers_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "project_plague.exe",
+      "immersivePresetId": "WuchangFallenFeathers_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "pubg.exe",
+      "immersivePresetId": "PUBG_imm",
+      "competitivePresetId": "PUBG_cmm"
+    },
+    {
+      "executableName": "r5apex.exe",
+      "immersivePresetId": "ApexLegends_imm",
+      "competitivePresetId": "ApexLegends_cmm"
+    },
+    {
+      "executableName": "r5apex_dx12.exe",
+      "immersivePresetId": "ApexLegends_imm",
+      "competitivePresetId": "ApexLegends_cmm"
+    },
+    {
+      "executableName": "rainbowsix.exe",
+      "immersivePresetId": "RainbowSiegeSix_imm",
+      "competitivePresetId": "RainbowSiegeSix_cmm"
+    },
+    {
+      "executableName": "rainbowsix_be.exe",
+      "immersivePresetId": "RainbowSiegeSix_imm",
+      "competitivePresetId": "RainbowSiegeSix_cmm"
+    },
+    {
+      "executableName": "rainbowsix_vulkan.exe",
+      "immersivePresetId": "RainbowSiegeSix_imm",
+      "competitivePresetId": "RainbowSiegeSix_cmm"
+    },
+    {
+      "executableName": "rdr2.exe",
+      "immersivePresetId": "RedDeadRedemption2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "re2.exe",
+      "immersivePresetId": "ResidentEvil2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "re3.exe",
+      "immersivePresetId": "ResidentEvil3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "re4.exe",
+      "immersivePresetId": "ResidentEvil4remake_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "re8.exe",
+      "immersivePresetId": "ResidentEvilVillage_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "readyornot.exe",
+      "immersivePresetId": "ReadyOrNot_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "readyornotsteam-win64-shipping.exe",
+      "immersivePresetId": "ReadyOrNot_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "repo.exe",
+      "immersivePresetId": "REPO_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "rfactor2.exe",
+      "immersivePresetId": "rFactor2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "robloxplayerbeta.exe",
+      "immersivePresetId": "RobloxJailbreak_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "robloxplayerlauncher.exe",
+      "immersivePresetId": "RobloxJailbreak_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "rustclient.exe",
+      "immersivePresetId": "RUST_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "sandfall-win64-shipping.exe",
+      "immersivePresetId": "ClairObscurExpedition33_imm",
+      "competitivePresetId": "ClairObscurExpedition33_cmm"
+    },
+    {
+      "executableName": "sandfall.exe",
+      "immersivePresetId": "ClairObscurExpedition33_imm",
+      "competitivePresetId": "ClairObscurExpedition33_cmm"
+    },
+    {
+      "executableName": "sb-win64-shipping.exe",
+      "immersivePresetId": "StellaBlade_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "sb.exe",
+      "immersivePresetId": "StellaBlade_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "seasungame.exe",
+      "immersivePresetId": "MechaBreak_imm",
+      "competitivePresetId": "MechaBreak_cmm"
+    },
+    {
+      "executableName": "sekiro.exe",
+      "immersivePresetId": "Sekiro_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "sgwcontracts2.exe",
+      "immersivePresetId": "SniperGhostWarriorContracts2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "shootergame.exe",
+      "immersivePresetId": "ARKSurvivalEvolved_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "shootergame_be.exe",
+      "immersivePresetId": "ARKSurvivalEvolved_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "shproto-win64-shipping.exe",
+      "immersivePresetId": "SilentHill2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "shproto.exe",
+      "immersivePresetId": "SilentHill2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "sniperresistance.exe",
+      "immersivePresetId": "SniperEliteResistance_imm",
+      "competitivePresetId": "SniperEliteResistance_cmm"
+    },
+    {
+      "executableName": "sniperresistance_dx12.exe",
+      "immersivePresetId": "SniperEliteResistance_imm",
+      "competitivePresetId": "SniperEliteResistance_cmm"
+    },
+    {
+      "executableName": "snowrunner.exe",
+      "immersivePresetId": "SnowRunner_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "spider-man2.exe",
+      "immersivePresetId": "MarvelSpiderman2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "splitfiction.exe",
+      "immersivePresetId": "SplitFiction_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "stalker2-win64-shipping.exe",
+      "immersivePresetId": "Stalker2_HOC_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "stalker2.exe",
+      "immersivePresetId": "Stalker2_HOC_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "starfield.exe",
+      "immersivePresetId": "Starfield_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "start_protected_game.exe",
+      "immersivePresetId": "Warhammer40KSpaceMarine2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "startgame.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "NarakaBladepoint_cmm"
+    },
+    {
+      "executableName": "startup.exe",
+      "immersivePresetId": "YakuzaLikeaDragon_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "subnauticazero.exe",
+      "immersivePresetId": "SubnauticaBelowZero_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "swordofthesea-win64-shipping.exe",
+      "immersivePresetId": "SwordoftheSea_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "swordofthesea.exe",
+      "immersivePresetId": "SwordoftheSea_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "symphonia.exe",
+      "immersivePresetId": "Symphonia_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "thealters-win64-shipping.exe",
+      "immersivePresetId": "TheAlters_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "thealters.exe",
+      "immersivePresetId": "TheAlters_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "thecoma2b.exe",
+      "immersivePresetId": "TheComa2BCatacomb_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "thedarken-win64-shipping.exe",
+      "immersivePresetId": "EchoesOfTheEnd_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "thedivision2.exe",
+      "immersivePresetId": "TomClancysDivision2_imm",
+      "competitivePresetId": "TomClancysDivision2_cmm"
+    },
+    {
+      "executableName": "thefirstdescendant.exe",
+      "immersivePresetId": "TheFirstDescendant_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "theouterworlds.exe",
+      "immersivePresetId": "OuterWorlds_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "tlou-ii.exe",
+      "immersivePresetId": "TheLastofUsPartII_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "tots.exe",
+      "immersivePresetId": "TalesoftheShire_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "tslgame.exe",
+      "immersivePresetId": "PUBG_imm",
+      "competitivePresetId": "PUBG_cmm"
+    },
+    {
+      "executableName": "valheim.exe",
+      "immersivePresetId": "Valheim_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "vendetta.exe",
+      "immersivePresetId": "VendettaOnline_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "vendetta.rlb.exe",
+      "immersivePresetId": "VendettaOnline_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "warframe.x64.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "Warframe_cmm"
+    },
+    {
+      "executableName": "warhammer 40000 space marine 2 - retail.exe",
+      "immersivePresetId": "Warhammer40KSpaceMarine2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "warhammer 40000 space marine 2.exe",
+      "immersivePresetId": "Warhammer40KSpaceMarine2_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "watchdogslegion.exe",
+      "immersivePresetId": "WatchDogs_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "watchdogslegion_be.exe",
+      "immersivePresetId": "WatchDogs_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "witcher3.exe",
+      "immersivePresetId": "TheWitcher3_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "worldoftanks.exe",
+      "immersivePresetId": "WorldofTanksAsia_imm",
+      "competitivePresetId": "WorldofTanksAsia_cmm"
+    },
+    {
+      "executableName": "worldofwarships.exe",
+      "immersivePresetId": "WorldofWarships_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "worldofwarships64.exe",
+      "immersivePresetId": "WorldofWarships_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "wow.exe",
+      "immersivePresetId": "WorldofWarcraftClassic_imm",
+      "competitivePresetId": "WorldofWarcraftClassic_cmm"
+    },
+    {
+      "executableName": "wowclassic.exe",
+      "immersivePresetId": "WorldofWarcraftClassic_imm",
+      "competitivePresetId": "WorldofWarcraftClassic_cmm"
+    },
+    {
+      "executableName": "wrc.exe",
+      "immersivePresetId": "EASportsWRC_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "wuthering waves.exe",
+      "immersivePresetId": "WutheringWaves_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "xdefiant.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "XDefiant_cmm"
+    },
+    {
+      "executableName": "xdefiant_be.exe",
+      "immersivePresetId": null,
+      "competitivePresetId": "XDefiant_cmm"
+    },
+    {
+      "executableName": "yakuzalikeadragon.exe",
+      "immersivePresetId": "YakuzaLikeaDragon_imm",
+      "competitivePresetId": null
+    },
+    {
+      "executableName": "zenlesszonezero.exe",
+      "immersivePresetId": "ZenlessZoneZero_imm",
+      "competitivePresetId": null
+    }
+  ]
+}

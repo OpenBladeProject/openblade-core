@@ -177,6 +177,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         IThxAudioAdapter thxAudioAdapter = CreateThxAudioAdapter(localizationSnapshotMode);
         string uiVersion = ReadPresentedProductVersion(localizationSnapshotMode);
         whatsNewRelease = WhatsNewRelease.Load(uiVersion);
+        (string sessionAgentVersion, string serviceVersion) =
+            InstalledComponentVersion.ReadBackend(siblingsOnly: localizationSnapshotMode);
         ViewModel = new MainViewModel(
             serviceClient,
             new WinUiDispatcher(dispatcherQueue),
@@ -185,10 +187,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 new ThxAudioDiagnosticProvider(thxAudioAdapter)),
             startupRegistration,
             uiVersion: uiVersion,
-            sessionAgentVersion: InstalledComponentVersion.ReadSibling(
-                "OpenBlade.SessionAgent.exe"),
-            installedServiceVersion: InstalledComponentVersion.ReadSibling(
-                "OpenBlade.Service.exe"),
+            sessionAgentVersion: sessionAgentVersion,
+            installedServiceVersion: serviceVersion,
             externalUriLauncher: new WinUiExternalUriLauncher());
         UpdateViewModel = new UpdateCheckViewModel(
             new GitHubReleaseUpdateClient(),
@@ -4884,6 +4884,9 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
     private async void OnExportProfiles(object sender, RoutedEventArgs args)
     {
+        // The ones that were offered: the service can change while the picker is open.
+        if (!ViewModel.CanExportProfiles) { return; }
+        ProfileSet profiles = ViewModel.Profiles;
         try
         {
             var picker = new FileSavePicker(AppWindow.Id)
@@ -4906,7 +4909,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             string applicationVersion = OpenBladeProductVersion.Read(
                 typeof(MainWindow).Assembly);
             string json = ProfileExportSerializer.Serialize(
-                ViewModel.Profiles,
+                profiles,
                 applicationVersion,
                 DateTimeOffset.UtcNow);
             await File.WriteAllTextAsync(result.Path, json);
