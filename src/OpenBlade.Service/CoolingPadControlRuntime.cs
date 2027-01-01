@@ -7,7 +7,8 @@ namespace OpenBlade.Service;
 /// One serial owner for exact-pad control. Saved intent is inert until an explicit Apply.
 /// From then on every start (service start, sign-in, wake, or the pad connecting) applies
 /// the active profile's or saved settings again; an explicit Release ends this.
-/// A possibly submitted operation stops all writes until an explicit successful read.
+/// A possibly submitted operation stops all writes until a successful read. The user's status
+/// read does this, and every start reads the pad itself before it applies anything.
 /// </summary>
 internal sealed class CoolingPadControlRuntime(
     ICoolingPadDeviceProvider provider,
@@ -976,8 +977,9 @@ internal sealed class CoolingPadControlRuntime(
     /// <summary>
     /// Applies settings the user already chose: at every start, whatever the pad shows, and while
     /// control runs, when the power source or application changes to a profile with other settings.
-    /// The profile's settings come first, then the saved ones. An uncertain write waits for a read
-    /// and an explicit Release ends this. A blocked or failed attempt retries at a bounded interval.
+    /// The profile's settings come first, then the saved ones. After an uncertain write, a start
+    /// first confirms the pad's state with a read; without a start it waits for the user. An explicit
+    /// Release ends this. A blocked or failed attempt retries at a bounded interval.
     /// </summary>
     /// <param name="profile">Null while the power source is unknown: a start uses the saved settings.</param>
     internal async Task FollowSavedControlAsync(string user, CoolingPadProfileIntent? profile, Func<bool> admission,
@@ -1007,13 +1009,25 @@ internal sealed class CoolingPadControlRuntime(
         }
         nextResumeAttempt = clock.GetUtcNow() + ResumeRetryInterval;
         await SetUserAsync(user, token).ConfigureAwait(false);
+        if (Status.WritesPaused)
+        {
+            // Unplugging the pad usually interrupts a write, so its return needs the same read the
+            // page makes while it is open. The read writes nothing and the start below is a fresh apply.
+            if (!FollowNeeded(user, profile)) { return; }
+            await ReadAsync(token).ConfigureAwait(false);
+            if (Status.WritesPaused)
+            {
+                DelayNextAttempt();
+                return;
+            }
+        }
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             // Checked again under the gate: a Release or Apply may have completed meanwhile.
             SeeStarts();
             profile = confirmedProfile ?? (!status.Active && !StartPending ? unfinishedSwitch : null);
-            if (!FollowNeeded(user, profile)) { return; }
+            if (status.WritesPaused || !FollowNeeded(user, profile)) { return; }
             bool start = !status.Active && StartPending;
             // App cooling requests are the user's permission, not part of a profile.
             CoolingPadSettings target = profile?.Settings is { } settings
@@ -1069,7 +1083,7 @@ internal sealed class CoolingPadControlRuntime(
         CoolingPadStatusSnapshot current = Status;
         if (current.Connection != CoolingPadConnectionState.PresentExact) { return false; }
         if (owner != user) { return true; }
-        if (configurationFailure || current.WritesPaused || !resumeIntent) { return false; }
+        if (configurationFailure || current.WritesPaused && !StartPending || !resumeIntent) { return false; }
         // Read once: this also runs outside the gate, where Release can clear it.
         CoolingPadOwnershipRecord? retained = ownership;
         return current.Active || idle && !StartPending
@@ -1194,7 +1208,7 @@ internal sealed class CoolingPadControlRuntime(
     {
         Revoke();
         // A live uncertain write waits for the user. A start requested since then, such as the one
-        // after a sleep whose handback failed, still applies once a read confirms the pad's state.
+        // after an unplug or a sleep whose handback failed, reads the pad and then applies.
         ServeStarts();
         idle = false;
         unfinishedSwitch = null;

@@ -71,7 +71,9 @@ handles like any other lighting change.
 A change the service refuses before sending it, for example while Windows
 settles after waking, is tried again a few times. An unconfirmed change pauses
 the page's controls until a read confirms the pad's state; the page checks
-automatically while it is open, and **Check** reads it at once.
+automatically while it is open, and **Check** reads it at once. When you
+reconnect the pad, sign in or wake the laptop, OpenBlade makes this check itself
+and then applies your settings, so the page does not need to be open.
 
 Choose Automatic with a Quiet, Balanced or Performance profile, a fixed target
 from 500 to 3200 RPM in 50-RPM steps, a manual fan curve, or Off. Automatic and
@@ -127,7 +129,10 @@ per-command admission as an Apply and checks a closed admission again each
 second. A refused attempt is tried again after five seconds. A failed attempt that
 submitted nothing waits twice as long each time, up to five minutes. An
 uncertain write during control stops automatic applies until the user's next
-Apply or the next start. A configuration failure waits for the user. Shutdown
+Apply or the next start. That start first reads the pad and applies only after
+the read succeeds; a failed read waits like a failed attempt. Unplugging the pad
+usually interrupts a write, so most reconnections take this path. A
+configuration failure waits for the user. Shutdown
 cleanup is never undone. A start applies every managed part, so it also ends the
 kept-lighting state described below; the lighting opt-in covers changes found
 while control runs. Lighting that could not be restored later (an unread effect
@@ -141,8 +146,8 @@ within the applied mode, and a start reads the pad and confirms what it writes.
 With the record, the next start reads the
 pad, checks that it is the same one, and applies the settings; the journal's
 original baseline stays for Release. Without it, or if it is damaged, the last
-write's outcome is unknown, and writes wait for a read. A pending start applies
-after that read. The journal is bound to the pad's USB path, so a pad moved to
+write's outcome is unknown, and writes wait for a read. The next start makes that
+read itself. The journal is bound to the pad's USB path, so a pad moved to
 another port during control stays blocked until it is back on its first port.
 
 The pad settings that apply are the active application profile's, then the active

@@ -7,6 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
+- Your cooling pad settings now apply when you reconnect the pad, sign in or wake the laptop, even if the pad was unplugged in the middle of a change. Before, they could wait until you opened the Cooling pad page.
 - On all supported Blades with a charge limit, a limit you change on the Laptop page no longer goes back to the old value after a restart. The save button at the top of that page now appears for charge limit and battery protection changes, and saves them. It also comes back if you reopen OpenBlade before saving a new limit. **Use profile settings** on that page restores both. ([#1119](https://github.com/OpenBladeProject/openblade-core/pull/1119))
 - On all supported Blades, you can save display and other settings to the AC profile when Windows detects external power but the charger wattage is unknown. OpenBlade shows a notice and uses your AC display settings when you plug in. ([#1118](https://github.com/OpenBladeProject/openblade-core/pull/1118))
 - Media keys and SnapTap could stop working after Modern Standby when using the Razer driver. OpenBlade now waits for the screen to turn back on before restarting input handling. ([#1117](https://github.com/OpenBladeProject/openblade-core/pull/1117))
