@@ -68,7 +68,7 @@ public sealed class CoolingPadControlRuntimeTests
     }
 
     [Fact]
-    public async Task OnlyAnUnsettledOrPausedWriteWaitsForTheUser()
+    public async Task AStartReadsAfterAnUnsettledStopAndOnlyALiveUncertainWriteWaitsForTheUser()
     {
         // A stop that did not hand the pad back leaves its journal. Every write was confirmed,
         // so a new service reads the pad and applies the settings again.
@@ -83,16 +83,26 @@ public sealed class CoolingPadControlRuntimeTests
         Assert.Equal(2, provider.Pad.Writes.Count);
         Assert.Equal(CoolingPadFanPreset.Quiet, (await store.LoadOwnershipAsync(default))!.Baseline.FanConfiguration!.Preset);
 
-        // A stop in the middle of a change leaves its outcome unknown; nothing is written.
+        // A stop in the middle of a change leaves its outcome unknown. The start reads the pad
+        // first, writes nothing while that fails, and then applies over the original baseline.
         await store.SaveSettledAsync(false, default);
-        var interrupted = new CoolingPadControlRuntime(provider, store, new Temperatures());
+        var clock = new Clock();
+        var interrupted = new CoolingPadControlRuntime(provider, store, new Temperatures(), clock);
         await interrupted.MaintainAsync(() => true, default);
+        provider.Pad.ReadFailure = new IOException("Not ready.");
         await interrupted.FollowSavedControlAsync("owner", null, () => true, () => true, default);
         Assert.True(interrupted.Status.WritesPaused);
         Assert.False(interrupted.Status.Active);
         Assert.Equal(2, provider.Pad.Writes.Count);
+        provider.Pad.ReadFailure = null;
+        clock.Now += CoolingPadControlRuntime.ResumeRetryInterval;
+        await interrupted.FollowSavedControlAsync("owner", null, () => true, () => true, default);
+        Assert.False(interrupted.Status.WritesPaused);
+        Assert.True(interrupted.Status.Active);
+        Assert.Equal(3, provider.Pad.Writes.Count);
+        Assert.Equal(CoolingPadFanPreset.Quiet, (await store.LoadOwnershipAsync(default))!.Baseline.FanConfiguration!.Preset);
 
-        // An uncertain submission pauses writes; resumption never replays it.
+        // An uncertain submission on a pad that stays connected pauses writes and is never replayed.
         var uncertain = new Provider { Connection = CoolingPadConnectionState.PresentExact };
         var paused = await CreateAsync(uncertain);
         uncertain.Pad.FailWrite = true;
@@ -102,6 +112,184 @@ public sealed class CoolingPadControlRuntimeTests
         await paused.FollowSavedControlAsync("owner", null, () => true, () => true, default);
         Assert.False(paused.Status.Active);
         Assert.Single(uncertain.Pad.Writes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconnectingAfterAnUnplugInterruptedAWriteAppliesTheSettingsWithoutThePage(bool released)
+    {
+        var clock = new Clock();
+        var provider = new Provider { Connection = CoolingPadConnectionState.PresentExact };
+        var temperatures = new Temperatures();
+        var runtime = new CoolingPadControlRuntime(provider, new(), temperatures, clock);
+        await runtime.SetUserAsync("owner", default);
+        await runtime.ApplyAsync(new CoolingPadSettings { FanMode = CoolingPadFanMode.HostCurve }, () => true, default);
+        async Task TickAsync()
+        {
+            await runtime.MaintainAsync(() => true, default);
+            await runtime.FollowSavedControlAsync("owner", null, () => true, () => true, default);
+        }
+
+        // The unplug is first seen as a curve update whose outcome is unknown.
+        temperatures.Reading = new(90, 85);
+        provider.Pad.FailWrite = true;
+        for (int tick = 0; tick < 60 && !runtime.Status.WritesPaused; tick++)
+        {
+            clock.Now += TimeSpan.FromSeconds(1);
+            await TickAsync();
+        }
+        Assert.True(runtime.Status.WritesPaused);
+        int writes = provider.Pad.Writes.Count;
+        int reads = provider.Pad.ReadCalls;
+        provider.Connection = CoolingPadConnectionState.Absent;
+        clock.Now += TimeSpan.FromSeconds(3);
+        await TickAsync();
+        Assert.False(runtime.Status.Connected);
+        Assert.Equal(reads, provider.Pad.ReadCalls);
+        if (released) { await runtime.ReleaseAsync(() => true, default, userRequested: true); }
+
+        provider.Pad.FailWrite = false;
+        provider.Connection = CoolingPadConnectionState.PresentExact;
+        clock.Now += TimeSpan.FromSeconds(3);
+        await TickAsync();
+
+        // Release control remains the opt-out.
+        Assert.Equal(!released, runtime.Status.Active);
+        Assert.Equal(released, runtime.Status.WritesPaused);
+        Assert.Equal(released ? writes : writes + 1, provider.Pad.Writes.Count);
+    }
+
+    private static async Task<(CoolingPadControlRuntime Runtime, Func<Task> TickAsync)> CreatePausedStartAsync(
+        Provider provider, Clock clock)
+    {
+        var store = new CoolingPadStateStore();
+        var first = new CoolingPadControlRuntime(provider, store, new Temperatures(), clock);
+        await first.SetUserAsync("owner", default);
+        await first.ApplyAsync(Fixed with { AllowDemandApi = true }, () => true, default);
+        await store.SaveSettledAsync(false, default);
+        var runtime = new CoolingPadControlRuntime(provider, store, new Temperatures(), clock);
+        async Task TickAsync()
+        {
+            await runtime.MaintainAsync(() => true, default);
+            await runtime.FollowSavedControlAsync("owner", null, () => true, () => true, default);
+        }
+        return (runtime, TickAsync);
+    }
+
+    [Fact]
+    public async Task FailedAutomaticReadsBackOffAndTheUsersReadEndsTheWait()
+    {
+        var clock = new Clock();
+        var provider = new Provider { Connection = CoolingPadConnectionState.PresentExact };
+        var (runtime, tickAsync) = await CreatePausedStartAsync(provider, clock);
+        provider.Pad.ReadFailure = new IOException("Not ready.");
+        await tickAsync();
+        for (int wait = 5; wait <= 40; wait *= 2)
+        {
+            int reads = provider.Pad.ReadCalls;
+            clock.Now += TimeSpan.FromSeconds(wait - 1);
+            await tickAsync();
+            Assert.Equal(reads, provider.Pad.ReadCalls);
+            clock.Now += TimeSpan.FromSeconds(1);
+            await tickAsync();
+            Assert.Equal(reads + 1, provider.Pad.ReadCalls);
+        }
+        Assert.Single(provider.Pad.Writes);
+
+        provider.Pad.ReadFailure = null;
+        Assert.Equal(ControlOperationStatus.Stored, (await runtime.ReadAsync(default)).Status);
+        await tickAsync();
+        Assert.True(runtime.Status.Active);
+        Assert.Equal(2, provider.Pad.Writes.Count);
+    }
+
+    [Fact]
+    public async Task APausedStartAfterReleaseControlDoesNotReadThePad()
+    {
+        var clock = new Clock();
+        var provider = new Provider { Connection = CoolingPadConnectionState.PresentExact };
+        var store = new CoolingPadStateStore();
+        var first = new CoolingPadControlRuntime(provider, store, new Temperatures(), clock);
+        await first.SetUserAsync("owner", default);
+        await first.ApplyAsync(Fixed, () => true, default);
+        await store.SaveSettledAsync(false, default);
+        await store.SaveResumeIntentAsync("owner", false, default);
+        int reads = provider.Pad.ReadCalls;
+        var restarted = new CoolingPadControlRuntime(provider, store, new Temperatures(), clock);
+        await restarted.MaintainAsync(() => true, default);
+        await restarted.FollowSavedControlAsync("owner", null, () => true, () => true, default);
+        Assert.Equal(reads, provider.Pad.ReadCalls);
+        Assert.True(restarted.Status.WritesPaused);
+        Assert.Single(provider.Pad.Writes);
+    }
+
+    [Fact]
+    public async Task AQuickReplugAfterAnUncertainWriteIsNoticedAndAppliesTheSettings()
+    {
+        var clock = new Clock();
+        var provider = new Provider { Connection = CoolingPadConnectionState.PresentExact };
+        var (runtime, tickAsync) = await CreatePausedStartAsync(provider, clock);
+        provider.Pad.FailWrite = true;
+        await tickAsync();
+        Assert.True(runtime.Status.WritesPaused);
+        int writes = provider.Pad.Writes.Count;
+
+        // Windows still lists the pad at the first check, then the pad is gone for half a second.
+        for (int tick = 0; tick < 30; tick++)
+        {
+            clock.Now += TimeSpan.FromMilliseconds(50);
+            provider.Connection = tick is >= 3 and < 13
+                ? CoolingPadConnectionState.Absent : CoolingPadConnectionState.PresentExact;
+            provider.Pad.FailWrite = tick < 13;
+            await tickAsync();
+        }
+        Assert.True(runtime.Status.Active);
+        Assert.Equal(writes + 1, provider.Pad.Writes.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APadThatDropsOffWhenWrittenIsNotWrittenAtEveryReconnection(bool afterTheStart)
+    {
+        var clock = new Clock();
+        var provider = new Provider { Connection = CoolingPadConnectionState.PresentExact };
+        var (runtime, tickAsync) = await CreatePausedStartAsync(provider, clock);
+        provider.Pad.FailWrite = !afterTheStart;
+        async Task ReplugAsync()
+        {
+            provider.Connection = CoolingPadConnectionState.Absent;
+            clock.Now += TimeSpan.FromSeconds(3);
+            await tickAsync();
+            provider.Connection = CoolingPadConnectionState.PresentExact;
+            clock.Now += TimeSpan.FromSeconds(3);
+            await tickAsync();
+            await FailNextUpdateAsync();
+        }
+        // The start is confirmed and the first update after it is not.
+        async Task FailNextUpdateAsync()
+        {
+            if (!afterTheStart || !runtime.Status.Active) { return; }
+            clock.Now += TimeSpan.FromSeconds(5);
+            provider.Pad.FailWrite = true;
+            await runtime.SetLeaseAsync(Guid.NewGuid(), "client", 2500, 30, () => true, default);
+            await tickAsync();
+            provider.Pad.FailWrite = false;
+            Assert.True(runtime.Status.WritesPaused);
+        }
+        await tickAsync();
+        await FailNextUpdateAsync();
+        for (int replug = 0; replug < 10; replug++) { await ReplugAsync(); }
+        int writesPerStart = afterTheStart ? 2 : 1;
+        Assert.Equal(1 + CoolingPadControlRuntime.UncertainStartLimit * writesPerStart, provider.Pad.Writes.Count);
+        Assert.True(runtime.Status.WritesPaused);
+
+        // The limit ends with its window, and the waiting start applies.
+        provider.Pad.FailWrite = false;
+        clock.Now += CoolingPadControlRuntime.UncertainStartWindow;
+        await tickAsync();
+        Assert.True(runtime.Status.Active);
     }
 
     [Fact]
@@ -234,10 +422,18 @@ public sealed class CoolingPadControlRuntimeTests
         Assert.Single(provider.Pad.Writes);
         Assert.True(runtime.Status.WritesPaused);
         provider.Pad.FailWrite = false;
-        runtime.RevokeUntilNextStart();
         clock.Now += CoolingPadControlRuntime.ResumeRetryLimit;
         await FollowAsync();
         Assert.Single(provider.Pad.Writes);
+        Assert.True(runtime.Status.WritesPaused);
+
+        // The next start reads the pad before it applies the settings afresh.
+        runtime.RevokeUntilNextStart();
+        int before = provider.Pad.ReadCalls;
+        await FollowAsync();
+        Assert.True(provider.Pad.ReadCalls > before);
+        Assert.True(runtime.Status.Active);
+        Assert.Equal(2, provider.Pad.Writes.Count);
     }
 
     [Fact]
